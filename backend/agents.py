@@ -1,0 +1,350 @@
+from langchain_core.prompts import PromptTemplate
+from config import get_llm
+import json
+import time
+import re
+from datetime import datetime
+
+def parse_robust_json(text):
+    """Robustly parse JSON even if the LLM includes conversational text or markdown"""
+    if not text:
+        raise ValueError("Empty response text")
+    
+    text = text.strip()
+    # Try finding markdown code block
+    match = re.search(r"```(?:json)?(.*?)```", text, re.DOTALL | re.IGNORECASE)
+    if match:
+        text = match.group(1).strip()
+    
+    # Try locating the first { or [ and the last } or ]
+    start_idx_brace = text.find('{')
+    start_idx_bracket = text.find('[')
+    
+    start_idx = -1
+    if start_idx_brace != -1 and start_idx_bracket != -1:
+        start_idx = min(start_idx_brace, start_idx_bracket)
+    else:
+        start_idx = max(start_idx_brace, start_idx_bracket)
+      
+    if start_idx != -1:
+        end_char = '}' if text[start_idx] == '{' else ']'
+        end_idx = text.rfind(end_char)
+        if end_idx != -1:
+            try:
+                candidate = text[start_idx:end_idx+1]
+                return json.loads(candidate)
+            except:
+                pass
+                
+    # Fallback
+    return json.loads(text)
+
+def get_agent_llm(state, agent_name, temperature=0.1):
+    """Helper to fetch the exact LLM specified for an agent"""
+    provider = state.get("llm_providers", {}).get(agent_name, "gemini")
+    return get_llm(provider, temperature)
+
+def track_llm_call(llm, prompt, agent_name):
+    """Executes the LLM and tracks tokens and time for Streamlit logging"""
+    start_time = time.time()
+    res = llm.invoke(prompt)
+    time_taken = round(time.time() - start_time, 2)
+    
+    # Approximate or exact tokens. `usage_metadata` exists in newer langchain core
+    input_tokens = getattr(res, "usage_metadata", {}).get("input_tokens", len(prompt) // 4)
+    output_tokens = getattr(res, "usage_metadata", {}).get("output_tokens", len(res.content) // 4)
+    
+    log_entry = {
+        "agent": agent_name,
+        "time_taken": time_taken,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "prompt_snippet": prompt,  # NO TRUNCATION
+        "response_snippet": res.content  # NO TRUNCATION
+    }
+    
+    return res, log_entry
+
+def agent1_query_generator(state):
+    print("--- AGENT 1: Query Generator ---")
+    llm = get_agent_llm(state, "agent1")
+    
+    industry = state["industry"]
+    brands = state["brands"]
+    geography = state["geography"]
+    days = state["days_back"]
+    
+    prompt = f"""
+    You are an expert Strategic Query Generator for global intelligence gathering.
+    Current Date: {datetime.utcnow().strftime('%Y-%m-%d')}
+    
+    USER GOAL: Monitor trends, moves, and news for the following criteria:
+    - Industry: {state["industry"]}
+    - Brands: {brands}
+    - Geography: {geography}
+    - Time Range: Last {days} days
+    
+    Generate output in strictly standard valid JSON format, with the following structure:
+    {{
+        "industry_query": {{
+            "gnews": "(Generate a concise boolean query for GNews. MUST BE UNDER 100 CHARACTERS.
+    For GNews queries (STRICT MAXIMUM 100 CHARACTERS):
+    - Must be extremely short.
+    - Example: '("QSR" OR "Fast Food") AND ("{state["geography"] if state["geography"] else "Global"}")'
+    
+    For Tavily queries (Longer, descriptive):
+    - Example: 'latest business and technology news in the QSR industry specifically in {state["geography"] if state["geography"] else "Global"} over the last {state["days_back"]} days'
+        }},
+        "brand_queries": {{
+            // Generate a dictionary key for each brand in the input
+            "Brand1": {{
+                "tavily": "(Descriptive query for Tavily, e.g. 'Brand1 AI strategy and recent innovations')"
+            }}
+        }}
+    }}
+    
+    CRITICAL RESTRICTION: GNews queries MUST NOT EXCEED 100 CHARACTERS or the API will break. Keep them short and targeted with only 2 or 3 keywords!
+    Make sure to factor in the given Geography if one is specified.
+    Output ONLY valid JSON.
+    """
+    
+    res, log_entry = track_llm_call(llm, prompt, "Agent 1 (Query Generator)")
+    
+    try:
+        data = parse_robust_json(res.content)
+        return {"industry_query": data.get("industry_query", {}), "brand_queries": data.get("brand_queries", {}), "run_logs": [log_entry]}
+    except Exception as e:
+        print(f"Error parsing Agent 1 JSON: {e}")
+        fallback_brand = {b: {"gnews": f'"{b}"', "tavily": f'{b} latest business news {geography}'} for b in brands}
+        return {
+            "industry_query": {"gnews": f'"{industry}"', "tavily": f'{industry} industry trends {geography}'},
+            "brand_queries": fallback_brand,
+            "run_logs": [log_entry]
+        }
+
+def agent3_gatekeeper(state, entity_type, entity_name, raw_data):
+    """
+    The Data Extraction Specialist (Runs 4 times total for Industry + Brands).
+    Limits contextual token size drastically.
+    """
+    print(f"--- AGENT 3: Gatekeeper extracting data for {entity_name} ---")
+    llm = get_agent_llm(state, "agent3", temperature=0.0) 
+    
+    # Crucial Fix: Universal strict cutoff around ~25,000 tokens maximum for ALL models (max ~100k chars)
+    # plus special stricter tier for Groq to stay within tight TPM limits.
+    raw_str = json.dumps(raw_data)
+    provider = state.get("llm_providers", {}).get("agent3", "gemini").lower()
+    
+    if "groq" in provider or "llama" in provider:
+        # Groq/Llama has STRICT limits. Keep under ~6000 tokens per prompt (25k chars).
+        if len(raw_str) > 85000:
+            raw_str = raw_str[:85000] + "... (truncated to respect Groq limits)"
+        time.sleep(8) # Mandatory buffer to avoid rate limit exceeded
+    else:
+        # Standard cutoff for Gemini to avoid going over 30K tokens per call
+        if len(raw_str) > 85000:
+            raw_str = raw_str[:85000] + "... (truncated for max token bounds)"
+    
+    prompt = f"""
+    You are an elite Business Intelligence Data Extractor and Fact-Checker.
+    Your job is to read raw, noisy web-scraped data, extract highly relevant facts, and strictly map them to their authentic source URLs.
+
+    USER QUERY CONTEXT:
+    - Industry: {state["industry"]}
+    - Target Entity: {entity_name}
+    - Geography Constraint: {state["geography"] if state["geography"] else "Global"}
+    - Time Range: Last {state["days_back"]} days.
+
+    STRICT RULES FOR DATA & LINK VALIDATION (CRITICAL):
+    1. EXACT LINK MAPPING: You must only extract a fact if you can trace it directly to a specific block of text in the provided raw data. You MUST attach the exact 'url' that came with that specific text block. 
+    2. NO ORPHANED FACTS: If a fact does not have a corresponding URL in the raw data, DO NOT extract it. 
+    3. NO HALLUCINATED LINKS: Never invent, guess, or mix up URLs. The URL must match the exact source text you are summarizing.
+    4. DEDUPLICATION: If multiple URLs discuss the exact same event (e.g., "AWS UAE Outage"), merge the summary into one event, but list ALL the authentic URLs that provided that information.
+    5. GEOGRAPHY CHECK: Reject any news explicitly focused on regions outside the Geography Constraint.
+
+    TASK:
+    Analyze the raw JSON data below. Extract the distinct business moves or market shifts related to {entity_name}.
+    Provide the data in the EXACT JSON array format below:
+
+    [
+      {{
+        "event_name": "A short, precise 4-6 word title (e.g., 'AWS UAE Data Center Outage')",
+        "detailed_summary": "A precise 2-3 sentence summary of the event based ONLY on the provided text.",
+        "validated_source_links": [
+            {{
+                "url": "The exact URL from the raw data that backs up this summary",
+                "published_date": "The date attached to this specific URL",
+                "source_name": "The publisher name (e.g., Forbes)"
+            }}
+        ],
+        "strategic_tags": ["List 1-2 tags: 'Expansion', 'Risk', 'Geopolitics', 'Partnership'"],
+        "relevance_score": Rate 1-10. (1 = Minor UI update, 10 = Massive acquisition, outage, or strategic shift. Use this to indicate how much this impacts the core business).
+      }}
+    ]
+    
+    Raw Data to filter:
+    {raw_str}
+
+    OUTPUT ONLY VALID JSON. Start with [ and end with ]. Do not include markdown like ```json.
+    """
+    
+    res, log_entry = track_llm_call(llm, prompt, f"Agent 3 (Extractor - {entity_name})")
+    
+    try:
+        data = parse_robust_json(res.content)
+        return data, log_entry
+    except Exception as e:
+        print(f"Error parsing Agent 3 JSON for {entity_name}: {e}")
+        return [], log_entry
+
+def agent4_scoring_clustering(state):
+    print("--- AGENT 4: Scoring & Clustering Analyst ---")
+    llm = get_agent_llm(state, "agent4")
+    
+    # Build data context
+    ind_data = json.dumps(state["extracted_industry_data"])
+    brand_data = json.dumps(state["extracted_brand_data"])
+    
+    provider = state.get("llm_providers", {}).get("agent4", "gemini").lower()
+    if "groq" in provider or "llama" in provider:
+        # Trim aggregator to stay under rate limits
+        if len(ind_data) > 85000: ind_data = ind_data[:85000] + "..."
+        if len(brand_data) > 85000: brand_data = brand_data[:85000] + "..."
+        time.sleep(8)
+    else:
+        # Standard global trim limit
+        if len(ind_data) > 85000: ind_data = ind_data[:85000] + "..."
+        if len(brand_data) > 85000: brand_data = brand_data[:85000] + "..."
+    
+    prompt = f"""
+    You are a Lead Market Research Analyst. 
+    I am providing you with extracted JSON data: 1 for the {state['industry']} industry, and 1 for each brand: {state['brands']}. 
+
+    STRICT RULES BEFORE YOU START:
+    1. FILTER: Ignore any event from the input data that has a 'relevance_score' lower than 6.
+    2. URL AUTHENTICITY: You must pass through the EXACT URLs and Dates provided in the input. DO NOT invent or alter URLs.
+
+    TASK 1: TOP INDUSTRY TRENDS
+    Group similar events to create EXACTLY 8 to 12 Top Industry Trends. 
+    For each trend, include:
+    - short_description
+    - why_trending
+    - supporting_sources: Array of objects containing the URL, Date, and Source Name.
+    - momentum_indicator: (1-10). FORMULA: Look at the dates. If >50% of the dates are within the last 7 days, score it 8-10. If the dates are mostly older than 14 days, score it 3-5.
+    - confidence_score_percent: FORMULA: If the trend is backed by 3+ distinct URLs, score it 85-100%. If backed by 1-2 URLs, score it 50-80%.
+
+    TASK 2: TOP BRAND TRENDS
+    For each brand, identify exactly 3 to 5 trends. For EACH trend include:
+    - trend_name
+    - competitive_signals (How does this impact rivals?)
+    - risks_opportunities (What is the business risk or opportunity?)
+    - supporting_sources: Array of objects containing the URL, Date, and Source Name.
+
+    DATA:
+    Industry Data: {ind_data}
+    Brand Data: {brand_data}
+
+    OUTPUT FORMAT (STRICT JSON):
+    {{
+      "industry_trends": [
+        {{
+          "trend": "Trend Name",
+          "short_description": "Description",
+          "why_trending": "Why it is trending",
+          "supporting_sources": [
+            {{"url": "https://...", "date": "2026-03-01", "source_name": "Forbes"}}
+          ],
+          "momentum_indicator": 8,
+          "confidence_score_percent": 90
+        }}
+      ],
+      "brand_trends": {{
+        "BrandName": [
+          {{
+            "trend_name": "Brand Trend",
+            "competitive_signals": "Signals...",
+            "risks_opportunities": "Risks...",
+            "supporting_sources": [
+              {{"url": "https://...", "date": "2026-03-01", "source_name": "TechCrunch"}}
+            ]
+          }}
+        ]
+      }}
+    }}
+    
+    ONLY output valid JSON. Do not include markdown blocks like ```json.
+    """
+    
+    res, log_entry = track_llm_call(llm, prompt, "Agent 4 (Scoring Module)")
+    
+    try:
+        data = parse_robust_json(res.content)
+        return {"scored_trends": data, "run_logs": [log_entry]}
+    except Exception as e:
+        print(f"Error parsing Agent 4 JSON: {e}")
+        return {"scored_trends": {}, "run_logs": [log_entry]}
+        
+def agent5_strategist(state):
+    print("--- AGENT 5: Executive Strategist ---")
+    llm = get_agent_llm(state, "agent5", temperature=0.3)
+    
+    # Supply Agent 4's scored trends data straight to Agent 5
+    scored = json.dumps(state["scored_trends"])
+    
+    prompt = f"""
+    You are a Chief Strategy Officer writing a report for a Fortune 500 CEO.
+    You have been provided with validated trend data, momentum scores, and brand strategies for the {state['industry']} sector in {state['geography'] or 'the Global Market'}.
+
+    TASK:
+    Write a highly professional, structured Executive Report using Markdown format. 
+
+    ZERO TOLERANCE RULE: Every trend you write MUST include the exact URLs provided in the JSON data. Do not hallucinate links.
+
+    YOU MUST STRICTLY FOLLOW THIS EXACT 3-SECTION FORMAT:
+
+    # Section 1: Overall Industry Trends
+    List exactly 8-12 industry trends. For each trend, clearly state it beautifully:
+
+    ### 1. [Name of the trend]
+    * **Short description**: [From JSON]
+    * **Why it's trending**: [From JSON]
+    * **Momentum indicator**: **[Score]/10**
+    * **Confidence score**: **[%]%**
+    * **Supporting sources**: 
+       * [Source Publisher Name](URL) - Date
+
+    # Section 2: Brand Trends
+    For each brand, list 3-5 trends. For each trend, clearly state it beautifully:
+    
+    ### [Brand Name]: 1. [Name of the brand trend]
+    * **Competitive signals**: [From JSON]
+    * **Risks/opportunities**: [From JSON]
+    * **Supporting sources**: 
+       * [Source Publisher Name](URL) - Date
+
+    # Section 3: Structured Trend Report
+    
+    ### Executive Summary
+    1 paragraph high-level market overview.
+
+    ### Trend Narrative
+    Choose the top 3 most important EXECUTABLE trends and explain them using this framework:
+    * **What:** What is the trend
+    * **Why:** Why is it happening
+    * **So What:** Why does it matter to the bottom line
+    * **Now What:** What immediate action should be taken
+
+    ### Evidence Citations
+    Summarize major evidence points and highly cited URLs formats as [Name](URL).
+
+    ### Recommended Actions
+    Provide 3 to 5 bullet points of strategic advice for a brand competing in this space.
+
+    Tone should be authoritative, data-driven, and concise. Do not use fluff. 
+    
+    DATA to base your report on:
+    {scored}
+    """
+    
+    res, log_entry = track_llm_call(llm, prompt, "Agent 5 (Strategist)")
+    return {"final_report": res.content, "run_logs": [log_entry]}

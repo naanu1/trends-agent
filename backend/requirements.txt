@@ -1,0 +1,8 @@
+streamlit
+langchain
+langgraph
+langchain-google-genai
+langchain-groq
+tavily-python
+requests
+python-dotenv
