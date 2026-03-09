@@ -17,13 +17,22 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
 
     // 1. Trend Momentum Line Chart Data (Top 5 Trends)
     const topTrends = scoredTrendsData.industry_trends.slice(0, 5);
-    const momentumData = topTrends.map((trend: any) => ({
-        name: (trend.trend_name || trend.trend || "").substring(0, 15) + "...",
-        Week_1: trend.week_by_week_momentum?.Week_1 || 0,
-        Week_2: trend.week_by_week_momentum?.Week_2 || 0,
-        Week_3: trend.week_by_week_momentum?.Week_3 || 0,
-        Week_4: trend.week_by_week_momentum?.Week_4 || 0,
-    }));
+    const momentumData = [
+        { name: 'Week 1' },
+        { name: 'Week 2' },
+        { name: 'Week 3' },
+        { name: 'Week 4' }
+    ] as any[];
+
+    const trendColorMap: Record<string, string> = {};
+    topTrends.forEach((trend: any, i: number) => {
+        const trendName = (trend.trend_name || trend.trend || `Trend ${i}`).substring(0, 15);
+        trendColorMap[trendName] = COLORS[i % COLORS.length];
+        momentumData[0][trendName] = trend.week_by_week_momentum?.Week_1 || 0;
+        momentumData[1][trendName] = trend.week_by_week_momentum?.Week_2 || 0;
+        momentumData[2][trendName] = trend.week_by_week_momentum?.Week_3 || 0;
+        momentumData[3][trendName] = trend.week_by_week_momentum?.Week_4 || 0;
+    });
 
     // 2. Trend Category Distribution (Bar Chart)
     const categoryMap: Record<string, number> = {};
@@ -181,18 +190,16 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Trend Momentum Over Time</h3>
                         <div className="h-64">
                             <ResponsiveContainer width="100%" height="100%">
-                                <LineChart data={momentumData} margin={{ top: 20, right: 30, left: 0, bottom: 60 }}>
+                                <LineChart data={momentumData} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
                                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                                    <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b', angle: -45, textAnchor: 'end' }} axisLine={false} tickLine={false} />
+                                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                                     <YAxis tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
                                     <Tooltip />
-                                    <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} verticalAlign="bottom" />
-                                    <Line type="monotone" dataKey="Week_1" stroke="#cbd5e1" strokeWidth={2} dot={{ r: 3 }} />
-                                    <Line type="monotone" dataKey="Week_2" stroke="#94a3b8" strokeWidth={2} dot={{ r: 3 }} />
-                                    <Line type="monotone" dataKey="Week_3" stroke="#818cf8" strokeWidth={2} dot={{ r: 3 }} />
-                                    <Line type="monotone" dataKey="Week_4" stroke="#4f46e5" strokeWidth={3} dot={{ r: 4, fill: '#4f46e5' }}>
-                                        <LabelList dataKey="Week_4" position="top" style={{ fontSize: '10px', fill: '#4f46e5', fontWeight: 'bold' }} />
-                                    </Line>
+                                    <Legend wrapperStyle={{ fontSize: "10px", marginTop: "10px" }} />
+                                    {Object.keys(trendColorMap).map(trendName => (
+                                        <Line key={trendName} type="monotone" dataKey={trendName} stroke={trendColorMap[trendName]} strokeWidth={2} dot={{ r: 3 }}>
+                                        </Line>
+                                    ))}
                                 </LineChart>
                             </ResponsiveContainer>
                         </div>
@@ -244,13 +251,13 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     {/* 4. Brand Strategy Heatmap */}
                     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Brand Strategy Heatmap</h3>
-                        <div className="overflow-x-auto text-[10px] sm:text-xs">
-                            <table className="w-full text-left text-slate-600 border border-slate-200">
+                        <div className="w-full text-[10px] sm:text-xs">
+                            <table className="w-full text-left text-slate-600 border border-slate-200 table-fixed">
                                 <thead className="bg-slate-50">
                                     <tr>
-                                        <th className="px-4 py-3 font-semibold text-slate-800 border-b border-r bg-slate-100">Brand</th>
+                                        <th className="px-2 py-2 font-semibold text-slate-800 border-b border-r bg-slate-100 max-w-[60px] truncate">Brand</th>
                                         {focusCategoriesArray.map(fc => (
-                                            <th key={fc} className="px-4 py-3 font-semibold text-slate-700 border-b text-center">{fc}</th>
+                                            <th key={fc} className="px-2 py-2 font-semibold text-slate-700 border-b text-center break-words leading-tight">{fc}</th>
                                         ))}
                                     </tr>
                                 </thead>
@@ -286,18 +293,16 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     <h3 className="font-bold text-slate-800 mb-4 tracking-tight uppercase text-sm">Trend Momentum Velocity</h3>
                     <div className="h-72">
                         <ResponsiveContainer width="100%" height="100%">
-                            <LineChart data={momentumData} margin={{ top: 20, right: 30, left: 0, bottom: 60 }}>
+                            <LineChart data={momentumData} margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                                <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#64748b', angle: -45, textAnchor: 'end' }} axisLine={false} tickLine={false} />
+                                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                                 <YAxis tick={{ fontSize: 10, fill: '#64748b' }} axisLine={false} tickLine={false} />
                                 <Tooltip />
                                 <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} verticalAlign="bottom" />
-                                <Line type="monotone" dataKey="Week_1" stroke="#cbd5e1" strokeWidth={2} dot={{ r: 3 }} />
-                                <Line type="monotone" dataKey="Week_2" stroke="#94a3b8" strokeWidth={2} dot={{ r: 3 }} />
-                                <Line type="monotone" dataKey="Week_3" stroke="#818cf8" strokeWidth={2} dot={{ r: 3 }} />
-                                <Line type="monotone" dataKey="Week_4" stroke="#4f46e5" strokeWidth={3} dot={{ r: 4, fill: '#4f46e5' }}>
-                                    <LabelList dataKey="Week_4" position="top" style={{ fontSize: '10px', fill: '#4f46e5', fontWeight: 'bold' }} />
-                                </Line>
+                                {Object.keys(trendColorMap).map(trendName => (
+                                    <Line key={trendName} type="monotone" dataKey={trendName} stroke={trendColorMap[trendName]} strokeWidth={2} dot={{ r: 3 }}>
+                                    </Line>
+                                ))}
                             </LineChart>
                         </ResponsiveContainer>
                     </div>
@@ -387,9 +392,10 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 text-center md:text-left">4-Week Sparkline</h4>
                     <div className="h-24 w-full px-4">
                         <ResponsiveContainer width="100%" height="100%">
-                            <LineChart data={sparkData}>
+                            <LineChart data={sparkData} margin={{ top: 10, right: 10, left: 10, bottom: 15 }}>
+                                <XAxis dataKey="week" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
                                 <Line type="monotone" dataKey="val" stroke="#8b5cf6" strokeWidth={2} dot={{ r: 3, fill: '#8b5cf6' }} isAnimationActive={false}>
-                                    <LabelList dataKey="val" position="top" style={{ fontSize: '9px', fill: '#64748b' }} />
+                                    <LabelList dataKey="val" position="top" style={{ fontSize: '10px', fill: '#64748b' }} />
                                 </Line>
                             </LineChart>
                         </ResponsiveContainer>
@@ -403,7 +409,16 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         const bfData = brandFocusData[renderIndex] || brandFocusData[0];
         const brand = bfData?.name || "Unknown Brand";
         const sentimentRow = brandSentimentData.find(s => s.name === brand) || { Positive: 0, Neutral: 0, Negative: 0 };
-        const sentimentArr = [sentimentRow];
+        const sentimentArr = [
+            { name: 'Positive', value: sentimentRow.Positive || 0, fill: '#10b981' },
+            { name: 'Neutral', value: sentimentRow.Neutral || 0, fill: '#fcd34d' },
+            { name: 'Negative', value: sentimentRow.Negative || 0, fill: '#ef4444' }
+        ];
+
+        const localBrandRadarData = brandRadarData.map(d => ({
+            ...d,
+            metric: `${d.metric}: ${d[brand] || 0}`
+        }));
 
         return (
             <div className="my-8 space-y-8 page-break-inside-avoid">
@@ -415,10 +430,10 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                             <h4 className="font-bold text-indigo-900 mb-2 truncate text-center">{brand} Competency</h4>
                             <div className="h-64">
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <RadarChart cx="50%" cy="50%" outerRadius="70%" data={brandRadarData}>
+                                    <RadarChart cx="50%" cy="50%" outerRadius="60%" data={localBrandRadarData}>
                                         <PolarGrid />
-                                        <PolarAngleAxis dataKey="metric" tick={{ fontSize: 11, fontWeight: 'bold' }} />
-                                        <PolarRadiusAxis domain={[0, 10]} />
+                                        <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fontWeight: 'bold' }} dy={4} />
+                                        <PolarRadiusAxis domain={[0, 10]} angle={30} />
                                         <Radar name={brand} dataKey={brand} stroke="#4f46e5" fill="#4f46e5" fillOpacity={0.5} />
                                         <Tooltip />
                                     </RadarChart>
@@ -431,18 +446,14 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                                 <ResponsiveContainer width="100%" height="100%">
                                     <BarChart data={sentimentArr} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
                                         <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                                        <XAxis dataKey="name" hide />
+                                        <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: '500', fill: '#475569' }} axisLine={false} tickLine={false} />
                                         <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
                                         <Tooltip />
-                                        <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} />
-                                        <Bar dataKey="Positive" fill="#10b981" radius={[3, 3, 0, 0]}>
-                                            <LabelList dataKey="Positive" position="top" style={{ fontSize: '10px', fill: '#10b981', fontWeight: 'bold' }} />
-                                        </Bar>
-                                        <Bar dataKey="Neutral" fill="#fcd34d" radius={[3, 3, 0, 0]}>
-                                            <LabelList dataKey="Neutral" position="top" style={{ fontSize: '10px', fill: '#d97706', fontWeight: 'bold' }} />
-                                        </Bar>
-                                        <Bar dataKey="Negative" fill="#ef4444" radius={[3, 3, 0, 0]}>
-                                            <LabelList dataKey="Negative" position="top" style={{ fontSize: '10px', fill: '#ef4444', fontWeight: 'bold' }} />
+                                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                                            {sentimentArr.map((entry, index) => (
+                                                <Cell key={`cell-${index}`} fill={entry.fill} />
+                                            ))}
+                                            <LabelList dataKey="value" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#334155' }} />
                                         </Bar>
                                     </BarChart>
                                 </ResponsiveContainer>
@@ -463,10 +474,10 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                 </div>
                 <div className="h-72 w-full mx-auto max-w-2xl bg-slate-50 border border-slate-100 rounded-lg p-4 shadow-inner">
                     <ResponsiveContainer width="100%" height="100%">
-                        <RadarChart cx="50%" cy="50%" outerRadius="70%" data={emergingRadarData}>
+                        <RadarChart cx="50%" cy="50%" outerRadius="60%" data={emergingRadarData}>
                             <PolarGrid />
-                            <PolarAngleAxis dataKey="metric" tick={{ fontSize: 11, fontWeight: 'bold' }} />
-                            <PolarRadiusAxis domain={[0, 10]} />
+                            <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fontWeight: 'bold' }} dy={4} />
+                            <PolarRadiusAxis domain={[0, 10]} angle={30} />
                             {topEmergingTrends.map((trend: any, idx: number) => (
                                 <Radar
                                     key={idx}
@@ -481,6 +492,24 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                             <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} />
                         </RadarChart>
                     </ResponsiveContainer>
+                </div>
+                {/* PDF Readable Static Metrics Block */}
+                <div className="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {topEmergingTrends.map((trend: any, idx: number) => {
+                        const metrics = trend.emerging_trend_data?.radar_metrics;
+                        if (!metrics) return null;
+                        return (
+                            <div key={idx} className="border border-slate-200 rounded-lg p-3 bg-slate-50 shadow-sm leading-tight page-break-inside-avoid">
+                                <strong className="text-xs uppercase tracking-wider block mb-2" style={{ color: COLORS[idx % COLORS.length] }}>{(trend.trend_name || trend.trend).substring(0, 25)}</strong>
+                                <ul className="text-xs space-y-1 font-medium text-slate-700">
+                                    <li className="flex justify-between border-b border-slate-200 pb-1"><span>Growth Rate</span><span>{metrics.growth_rate}/10</span></li>
+                                    <li className="flex justify-between border-b border-slate-200 pb-1"><span>Coverage</span><span>{metrics.industry_coverage}/10</span></li>
+                                    <li className="flex justify-between border-b border-slate-200 pb-1"><span>Interest</span><span>{metrics.consumer_interest}/10</span></li>
+                                    <li className="flex justify-between"><span>Adoption</span><span>{metrics.brand_adoption}/10</span></li>
+                                </ul>
+                            </div>
+                        )
+                    })}
                 </div>
             </div>
         );

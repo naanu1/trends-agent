@@ -577,11 +577,14 @@ def agent5_strategist(state):
     (For each trend in industry_trends, format exactly like this):
     
     ### Trend: [trend_name]
-    **Trend Score:** [trend_score]/100 (Based on Frequency + Growth + Source + Brand)
+    **Trend Score:** [trend_score]/100
+    *(Methodology: Topic Frequency + Growth Rate + Source Diversity + Brand Participation)*
+    
     **Trend Summary:** [short_description]
     **Why It's Trending:** [why_trending]
     
     **Momentum Indicator:** Trend Growth: [momentum_indicator]
+    *(Scale: Low / Medium / High / Explosive - based on Mention growth, Velocity change, Media pickup)*
     
     | Week | Mentions |
     | :--- | :--- |
@@ -591,7 +594,7 @@ def agent5_strategist(state):
     | Week 4 | [Week_4] |
 
     **Confidence Score:** [confidence_score_percent]%
-    Factors considered: Source credibility (35%), Topic consistency (25%), Cross platform presence (25%), Evidence depth (15%).
+    *(Factors considered: Source credibility 35%, Topic consistency 25%, Cross platform presence 25%, Evidence depth 15%)*
 
     **Evidence Sources:** 
     

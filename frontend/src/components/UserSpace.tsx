@@ -66,7 +66,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
         <div className="flex flex-col gap-8 max-w-4xl mx-auto pb-20">
 
             {/* Simulation Stepper Logic */}
-            <div className="space-y-4">
+            <div className="space-y-4 print:hidden">
                 {logs.map((log, index) => {
                     const isAgent2 = log.agent.includes("Agent 2");
                     const isExpanded = expandedLog === index;
@@ -139,7 +139,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                         <h2 className="text-2xl font-bold text-slate-800">Executive Consulting Report</h2>
                         <button
                             onClick={handleDownloadPDF}
-                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition"
+                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition print:hidden"
                         >
                             <Download className="w-4 h-4" /> Export as PDF
                         </button>
@@ -149,7 +149,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                         <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
 
                             {/* Modern Saas Tab Bar */}
-                            <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto">
+                            <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto print:hidden">
                                 {reportTabs.map((tab, idx) => {
                                     const Icon = tab.icon;
                                     const isActive = activeReportTab === idx;
@@ -167,95 +167,99 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                             </div>
 
                             {/* Tab Content rendering standard Markdown gracefully */}
-                            {reportTabs[activeReportTab] && (
-                                <div className="p-10 bg-white">
-                                    <div>
-                                        {(() => {
-                                            let markdownContent = reportTabs[activeReportTab].content;
-                                            if (!markdownContent) return null;
+                            {reportTabs.map((tab, idx) => {
+                                const isActive = activeReportTab === idx;
+                                let markdownContent = tab.content;
+                                if (!markdownContent) return null;
 
-                                            // CRITICAL RULE 5: FALLBACK CLEANUPS
-                                            // 1. Hide messy +999% and N/A growth rates (Render just the string, which styling will catch as badge)
-                                            markdownContent = markdownContent.replace(/(\+999%|\+100\.0%|Inf%)/g, 'N/A');
+                                return (
+                                    <div key={idx} className={`${isActive ? 'block' : 'hidden print:block'} p-10 bg-white`}>
+                                        <div>
+                                            {(() => {
 
-                                            // 2. Hide Empty Competitive Signal blocks entirely off the page
-                                            markdownContent = markdownContent.replace(/\*\*Competitive Signals:\*\*(?:(?!(\*\*Risks\*\*|###|#)).)*?(?:No competitive signals|none|N\/A|empty)(?:(?!(\*\*Risks\*\*|###|#)).)*?(?=\*\*Risks\*\*|###|#)/gi, "");
+                                                // CRITICAL RULE 5: FALLBACK CLEANUPS
+                                                // 1. Hide messy +999% and N/A growth rates (Render just the string, which styling will catch as badge)
+                                                markdownContent = markdownContent.replace(/(\+999%|\+100\.0%|Inf%)/g, 'N/A');
 
-                                            const regex = /\[RENDER_CHART:\s*(.*?)\]/g;
-                                            const blocks = [];
-                                            let lastIndex = 0;
-                                            let match;
+                                                // 2. Hide Empty Competitive Signal blocks entirely off the page
+                                                markdownContent = markdownContent.replace(/\*\*Competitive Signals:\*\*(?:(?!(\*\*Risks\*\*|###|#)).)*?(?:No competitive signals|none|N\/A|empty)(?:(?!(\*\*Risks\*\*|###|#)).)*?(?=\*\*Risks\*\*|###|#)/gi, "");
 
-                                            while ((match = regex.exec(markdownContent)) !== null) {
-                                                if (match.index > lastIndex) {
-                                                    blocks.push({ type: 'markdown', content: markdownContent.substring(lastIndex, match.index) });
+                                                const regex = /\[RENDER_CHART:\s*(.*?)\]/g;
+                                                const blocks = [];
+                                                let lastIndex = 0;
+                                                let match;
+
+                                                while ((match = regex.exec(markdownContent)) !== null) {
+                                                    if (match.index > lastIndex) {
+                                                        blocks.push({ type: 'markdown', content: markdownContent.substring(lastIndex, match.index) });
+                                                    }
+                                                    blocks.push({ type: 'chart', chartName: match[1] });
+                                                    lastIndex = match.index + match[0].length;
                                                 }
-                                                blocks.push({ type: 'chart', chartName: match[1] });
-                                                lastIndex = match.index + match[0].length;
-                                            }
 
-                                            if (lastIndex < markdownContent.length) {
-                                                blocks.push({ type: 'markdown', content: markdownContent.substring(lastIndex) });
-                                            }
-
-                                            const renderCounts: Record<string, number> = {};
-
-                                            return blocks.map((block, idx) => {
-                                                if (block.type === 'markdown') {
-                                                    return (
-                                                        <ReactMarkdown
-                                                            key={`md-${idx}`}
-                                                            remarkPlugins={[remarkGfm]}
-                                                            components={{
-                                                                h1: ({ node, ...props }) => <h1 className="text-3xl font-extrabold text-slate-900 mt-10 mb-6 tracking-tight border-b pb-4" {...props} />,
-                                                                h2: ({ node, ...props }) => <h2 className="text-2xl font-bold text-slate-800 mt-10 mb-4 tracking-tight" {...props} />,
-                                                                h3: ({ node, ...props }) => <h3 className="text-xl font-semibold text-indigo-700 mt-10 mb-3" {...props} />,
-                                                                p: ({ node, ...props }) => <p className="text-base text-slate-600 leading-relaxed mb-6" {...props} />,
-                                                                ul: ({ node, ...props }) => <ul className="list-disc list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-400" {...props} />,
-                                                                ol: ({ node, ...props }) => <ol className="list-decimal list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-600 font-medium" {...props} />,
-                                                                li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
-                                                                a: ({ node, ...props }) => <a className="text-indigo-600 font-medium hover:text-indigo-800 underline decoration-indigo-300 hover:decoration-indigo-600 transition-colors" target="_blank" rel="noopener noreferrer" {...props} />,
-                                                                strong: ({ node, ...props }) => {
-                                                                    // Bold display for Emerging badges
-                                                                    if (typeof props.children === 'string' && ['Emerging', 'Declining', 'Stable'].includes(props.children)) {
-                                                                        return <strong className={`font-bold uppercase tracking-wider text-[10px] px-2 py-1 rounded-sm ${props.children === 'Emerging' ? 'bg-emerald-100 text-emerald-700' : (props.children === 'Declining' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700')}`} {...props} />;
-                                                                    }
-                                                                    return <strong className="font-semibold text-slate-800" {...props} />;
-                                                                },
-                                                                table: ({ node, ...props }) => <div className="overflow-x-auto my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
-                                                                thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-slate-50 border-b border-slate-200" {...props} />,
-                                                                tbody: ({ node, ...props }) => <tbody {...props} />,
-                                                                tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-slate-50 transition-colors" {...props} />,
-                                                                th: ({ node, ...props }) => <th scope="col" className="px-6 py-4 font-semibold text-slate-800 border-r border-slate-200 last:border-0" {...props} />,
-                                                                td: ({ node, ...props }) => {
-                                                                    // Hide N/A completely inside tables
-                                                                    if (props.children === 'N/A') return <td className="px-6 py-4 border-r border-slate-100 last:border-0" {...props}>-</td>;
-                                                                    return <td className="px-6 py-4 border-r border-slate-100 last:border-0" {...props} />
-                                                                },
-                                                            }}
-                                                        >
-                                                            {block.content}
-                                                        </ReactMarkdown>
-                                                    );
-                                                } else {
-                                                    const blockName = block.chartName || '';
-                                                    renderCounts[blockName] = (renderCounts[blockName] || 0) + 1;
-                                                    const currentIndex = renderCounts[blockName] - 1;
-
-                                                    return (
-                                                        <DashboardVisualizations
-                                                            key={`chart-${idx}`}
-                                                            scoredTrendsData={scoredTrendsData}
-                                                            renderChart={block.chartName}
-                                                            renderIndex={currentIndex}
-                                                        />
-                                                    );
+                                                if (lastIndex < markdownContent.length) {
+                                                    blocks.push({ type: 'markdown', content: markdownContent.substring(lastIndex) });
                                                 }
-                                            });
-                                        })()}
+
+                                                const renderCounts: Record<string, number> = {};
+
+                                                return blocks.map((block, idx) => {
+                                                    if (block.type === 'markdown') {
+                                                        return (
+                                                            <ReactMarkdown
+                                                                key={`md-${idx}`}
+                                                                remarkPlugins={[remarkGfm]}
+                                                                components={{
+                                                                    h1: ({ node, ...props }) => <h1 className="text-3xl font-extrabold text-slate-900 mt-10 mb-6 tracking-tight border-b pb-4" {...props} />,
+                                                                    h2: ({ node, ...props }) => <h2 className="text-2xl font-bold text-slate-800 mt-10 mb-4 tracking-tight" {...props} />,
+                                                                    h3: ({ node, ...props }) => <h3 className="text-xl font-semibold text-indigo-700 mt-10 mb-3" {...props} />,
+                                                                    p: ({ node, ...props }) => <p className="text-base text-slate-600 leading-relaxed mb-6" {...props} />,
+                                                                    ul: ({ node, ...props }) => <ul className="list-disc list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-400" {...props} />,
+                                                                    ol: ({ node, ...props }) => <ol className="list-decimal list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-600 font-medium" {...props} />,
+                                                                    li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
+                                                                    a: ({ node, ...props }) => <a className="text-indigo-600 font-medium hover:text-indigo-800 underline decoration-indigo-300 hover:decoration-indigo-600 transition-colors" target="_blank" rel="noopener noreferrer" {...props} />,
+                                                                    strong: ({ node, ...props }) => {
+                                                                        // Bold display for Emerging badges
+                                                                        if (typeof props.children === 'string' && ['Emerging', 'Declining', 'Stable'].includes(props.children)) {
+                                                                            return <strong className={`font-bold uppercase tracking-wider text-[10px] px-2 py-1 rounded-sm ${props.children === 'Emerging' ? 'bg-emerald-100 text-emerald-700' : (props.children === 'Declining' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700')}`} {...props} />;
+                                                                        }
+                                                                        return <strong className="font-semibold text-slate-800" {...props} />;
+                                                                    },
+                                                                    table: ({ node, ...props }) => <div className="overflow-x-auto my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
+                                                                    thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-slate-50 border-b border-slate-200" {...props} />,
+                                                                    tbody: ({ node, ...props }) => <tbody {...props} />,
+                                                                    tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-slate-50 transition-colors" {...props} />,
+                                                                    th: ({ node, ...props }) => <th scope="col" className="px-6 py-4 font-semibold text-slate-800 border-r border-slate-200 last:border-0" {...props} />,
+                                                                    td: ({ node, ...props }) => {
+                                                                        // Hide N/A completely inside tables
+                                                                        if (props.children === 'N/A') return <td className="px-6 py-4 border-r border-slate-100 last:border-0" {...props}>-</td>;
+                                                                        return <td className="px-6 py-4 border-r border-slate-100 last:border-0" {...props} />
+                                                                    },
+                                                                }}
+                                                            >
+                                                                {block.content}
+                                                            </ReactMarkdown>
+                                                        );
+                                                    } else {
+                                                        const blockName = block.chartName || '';
+                                                        renderCounts[blockName] = (renderCounts[blockName] || 0) + 1;
+                                                        const currentIndex = renderCounts[blockName] - 1;
+
+                                                        return (
+                                                            <DashboardVisualizations
+                                                                key={`chart-${idx}`}
+                                                                scoredTrendsData={scoredTrendsData}
+                                                                renderChart={block.chartName}
+                                                                renderIndex={currentIndex}
+                                                            />
+                                                        );
+                                                    }
+                                                });
+                                            })()}
+                                        </div>
                                     </div>
-                                </div>
-                            )}
+                                )
+                            })}
                         </div>
                     )}
 

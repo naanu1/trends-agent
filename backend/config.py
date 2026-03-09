@@ -36,7 +36,7 @@ def get_llm(provider="gemini", temperature=0.1):
             raise ValueError("GOOGLE_API_KEY is missing from .env context")
             
         return ChatGoogleGenerativeAI(
-            model="gemini-2.5-flash-lite",
+            model="gemini-3-flash-preview",
             temperature=temperature,
             api_key=api_key,
             max_retries=2
