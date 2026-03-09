@@ -2,7 +2,7 @@ import time
 import json
 from langgraph.graph import StateGraph, END
 from state import AgentState
-from agents import agent1_query_generator, agent3_gatekeeper, agent4_scoring_clustering, agent5_strategist
+from agents import agent1_query_generator, agent3_gatekeeper, agent4_scoring_clustering, agent5_strategist, agent8_strategic_consultant
 from tools import fetch_gnews_paginated, fetch_tavily_data
 
 def generate_queries(state: AgentState):
@@ -65,6 +65,9 @@ def scoring_and_clustering(state: AgentState):
 def build_report(state: AgentState):
     return agent5_strategist(state)
 
+def strategic_consulting(state: AgentState):
+    return agent8_strategic_consultant(state)
+
 def build_graph():
     workflow = StateGraph(AgentState)
     
@@ -74,6 +77,7 @@ def build_graph():
     workflow.add_node("Agent3_Extract", extract_insights)
     workflow.add_node("Agent4_Score", scoring_and_clustering)
     workflow.add_node("Agent5_Report", build_report)
+    workflow.add_node("Agent8_Consulting", strategic_consulting)
     
     # Connect graph execution order
     workflow.set_entry_point("Agent1_Query")
@@ -82,5 +86,6 @@ def build_graph():
     workflow.add_edge("Agent3_Extract", "Agent4_Score")
     workflow.add_edge("Agent4_Score", "Agent5_Report")
     workflow.add_edge("Agent5_Report", END)
+    # workflow.add_edge("Agent8_Consulting", END)
     
     return workflow.compile()

@@ -26,6 +26,9 @@ class AgentState(TypedDict):
     # Final Report (Agent 5)
     final_report: str
     
+    # Consulting Addendum (Agent 8)
+    consulting_addendum: str
+    
     # Config specific LLM providers per agent dict
     llm_providers: Dict[str, str] # e.g. {"agent1": "gemini", "agent3": "groq", etc.}
     

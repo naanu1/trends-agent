@@ -20,6 +20,8 @@ export default function NewWorkflowRunner() {
     const [isSimulationRunning, setIsSimulationRunning] = useState(false);
     const [logs, setLogs] = useState<any[]>([]);
     const [finalReport, setFinalReport] = useState<string | null>(null);
+    const [consultingAddendum, setConsultingAddendum] = useState<string | null>(null);
+    const [scoredTrendsData, setScoredTrendsData] = useState<any | null>(null);
 
     const [viewMode, setViewMode] = useState<'user' | 'dev'>('user');
 
@@ -27,10 +29,12 @@ export default function NewWorkflowRunner() {
         setIsSimulationRunning(true);
         setLogs([]);
         setFinalReport(null);
+        setConsultingAddendum(null);
+        setScoredTrendsData(null);
 
         const payload = {
             industry,
-            brands: brands.split(',').map(b => b.trim()).filter(b => b),
+            brands: brands.split(/[,;]|\.\s+/).map(b => b.trim()).filter(b => b),
             geography,
             days_back: daysBack,
             llm_providers: {
@@ -76,6 +80,8 @@ export default function NewWorkflowRunner() {
                                 setLogs(prev => [...prev, ...data.logs]);
                             } else if (data.type === 'complete') {
                                 setFinalReport(data.final_report);
+                                setConsultingAddendum(data.consulting_addendum);
+                                setScoredTrendsData(data.scored_trends);
                                 setIsSimulationRunning(false);
                             } else if (data.type === 'error') {
                                 console.error("Pipeline Error:", data);
@@ -134,7 +140,6 @@ export default function NewWorkflowRunner() {
                             <option value={7}>Last 7 Days (Breaking)</option>
                             <option value={14}>Last 14 Days (Recent)</option>
                             <option value={30}>Last 30 Days (Standard)</option>
-                            <option value={90}>Last 90 Days (Quarterly)</option>
                         </select>
                     </div>
 
@@ -211,6 +216,8 @@ export default function NewWorkflowRunner() {
                             logs={logs}
                             isRunning={isSimulationRunning}
                             finalReport={finalReport}
+                            consultingAddendum={consultingAddendum}
+                            scoredTrendsData={scoredTrendsData}
                         />
                     ) : (
                         <DeveloperSpace

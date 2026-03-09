@@ -54,7 +54,7 @@ async def run_pipeline(request: PipelineRequest):
     
     async def sse_generator():
         accumulated_logs = []
-        final_output_state = None
+        final_output_state = {}
         
         # Wrapping synchronous LangGraph stream iteration into a thread block yielding SSE
         try:
@@ -74,7 +74,7 @@ async def run_pipeline(request: PipelineRequest):
                         }
                         yield f"data: {json.dumps(chunk)}\n\n"
                     
-                    final_output_state = node_state
+                    final_output_state.update(node_state)
                     # Yielding a small async breather
                     await asyncio.sleep(0.01)
 
@@ -83,7 +83,9 @@ async def run_pipeline(request: PipelineRequest):
                 "timestamp": datetime.utcnow(),
                 "inputs": initial_state,
                 "agent_logs": accumulated_logs,
-                "final_report": final_output_state.get("final_report", "") if final_output_state else ""
+                "final_report": final_output_state.get("final_report", "") if final_output_state else "",
+                "consulting_addendum": final_output_state.get("consulting_addendum", "") if final_output_state else "",
+                "scored_trends": final_output_state.get("scored_trends", {}) if final_output_state else {}
             }
             
             # Insert into database asynchronously
@@ -93,7 +95,9 @@ async def run_pipeline(request: PipelineRequest):
             final_chunk = {
                 "type": "complete",
                 "run_id": str(result.inserted_id),
-                "final_report": doc["final_report"]
+                "final_report": doc["final_report"],
+                "consulting_addendum": doc["consulting_addendum"],
+                "scored_trends": doc["scored_trends"],
             }
             yield f"data: {json.dumps(final_chunk)}\n\n"
             

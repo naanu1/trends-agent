@@ -1,0 +1,6 @@
+﻿RUN ID: 69abf10a50a908275e6abb83
+Keys present: dict_keys(['_id', 'timestamp', 'inputs', 'agent_logs', 'final_report', 'consulting_addendum', 'scored_trends'])
+final_report exists: True length: 0
+consulting_addendum exists: True length: 12941
+scored_trends exists: True type: <class 'dict'>
+scored_trends keys: dict_keys([])

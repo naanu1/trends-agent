@@ -67,6 +67,8 @@ export default function HistoryView() {
                             logs={selectedRun.agent_logs || []}
                             isRunning={false}
                             finalReport={selectedRun.final_report || ''}
+                            consultingAddendum={selectedRun.consulting_addendum || null}
+                            scoredTrendsData={selectedRun.scored_trends || null}
                         />
                     ) : (
                         <DeveloperSpace
