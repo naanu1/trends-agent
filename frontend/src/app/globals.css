@@ -52,3 +52,81 @@ body {
   color: var(--text-color);
   background-color: var(--bg-color);
 }
+
+@media print {
+  @page {
+    margin: 12mm;
+    size: A4 portrait;
+  }
+
+  /* ── Level 1: Top-level HTML/body must be unconstrained ── */
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #fff !important;
+  }
+
+  /* ── Level 2: Next.js app shell ── */
+  #__next,
+  #__next>div,
+  #__next>div>main {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    flex: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  /* ── Level 3: Kill ALL Tailwind flex/grid/overflow utility constraints ── */
+  /* Tailwind's flex-1 sets flex: 1 1 0%; min-h-0 sets min-height:0 — these
+     together create a scroll container that clips printed content */
+  * {
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+
+  /* Force all divs that Tailwind has constrained to block layout */
+  div {
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  /* ── Level 4: Preserve inline SVG sizing for Recharts ── */
+  svg,
+  .recharts-wrapper,
+  .recharts-surface {
+    overflow: visible !important;
+  }
+
+  /* ── Level 5: Hide all non-report UI ── */
+  header,
+  aside,
+  nav {
+    display: none !important;
+  }
+
+  /* ── Level 6: Page break quality ── */
+  h1,
+  h2,
+  h3 {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  tr,
+  li {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+}

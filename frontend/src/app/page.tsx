@@ -35,7 +35,7 @@ export default function Home() {
         </nav>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 flex flex-col overflow-hidden">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-6 flex flex-col overflow-visible">
         {activeTab === 'run' ? <NewWorkflowRunner /> : <HistoryView />}
       </main>
     </div>

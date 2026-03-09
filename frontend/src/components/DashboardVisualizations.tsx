@@ -40,7 +40,10 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         const cat = trend.strategic_category || "Uncategorized";
         categoryMap[cat] = (categoryMap[cat] || 0) + 1;
     });
-    const categoryData = Object.keys(categoryMap).map(k => ({ name: k, value: categoryMap[k] }));
+    const categoryData = Object.keys(categoryMap).map(k => ({
+        name: k.length > 25 ? k.substring(0, 25).trim() + "..." : k,
+        value: categoryMap[k]
+    }));
 
     // 3. Channel Distribution Pie Chart (Average over all trends to prevent >100% sums)
     const channelMap: Record<string, number> = {};
@@ -181,12 +184,12 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         }));
 
         return (
-            <div className="my-8 page-break-inside-avoid shadow-sm border border-slate-200 rounded-xl overflow-hidden bg-slate-50 p-6">
+            <div className="my-8 shadow-sm border border-slate-200 rounded-xl bg-slate-50 p-6" style={{ pageBreakInside: 'avoid' }}>
                 <h2 className="text-xl font-extrabold text-slate-800 mb-6 border-b pb-4 tracking-tight">Executive Visual Dashboard</h2>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="flex flex-wrap gap-6">
 
                     {/* 1. Trend Momentum Over Time */}
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex-1 min-w-[300px]" style={{ pageBreakInside: 'avoid' }}>
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Trend Momentum Over Time</h3>
                         <div className="h-64">
                             <ResponsiveContainer width="100%" height="100%">
@@ -206,14 +209,14 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     </div>
 
                     {/* 2. Trend Category Distribution */}
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex-1 min-w-[300px]" style={{ pageBreakInside: 'avoid' }}>
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Trend Category Distribution</h3>
-                        <div className="h-64">
+                        <div style={{ height: Math.max(256, categoryData.length * 35), minHeight: '256px' }}>
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart data={categoryData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>
                                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} />
                                     <XAxis type="number" hide />
-                                    <YAxis dataKey="name" type="category" width={100} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                                    <YAxis dataKey="name" type="category" width={180} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} interval={0} />
                                     <Tooltip />
                                     <Bar dataKey="value" fill="#0ea5e9" radius={[0, 4, 4, 0]}>
                                         <LabelList dataKey="value" position="right" style={{ fontSize: '11px', fill: '#0ea5e9', fontWeight: 'bold' }} />
@@ -224,22 +227,25 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     </div>
 
                     {/* 3. Brand Trend Share (Donut) */}
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex-1 min-w-[300px]" style={{ pageBreakInside: 'avoid' }}>
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Brand Trend Share</h3>
                         <div className="h-64 flex flex-col items-center">
                             <ResponsiveContainer width="100%" height="100%">
                                 <PieChart>
                                     <Pie
                                         data={sovDataForChart.length ? sovDataForChart : pieData}
-                                        innerRadius={60}
-                                        outerRadius={90}
-                                        paddingAngle={5}
+                                        cx="50%"
+                                        cy="50%"
+                                        innerRadius={45}
+                                        outerRadius={75}
+                                        paddingAngle={2}
                                         dataKey="value"
+                                        label={({ name, percent }) => `${name} ${((percent || 0) * 100).toFixed(0)}%`}
+                                        labelLine={true}
                                     >
                                         {(sovDataForChart.length ? sovDataForChart : pieData).map((entry, index) => (
                                             <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                                         ))}
-                                        <LabelList dataKey="name" position="outside" offset={15} style={{ fontSize: '11px', fill: '#333', fontWeight: 'bold' }} />
                                     </Pie>
                                     <Tooltip />
                                     <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} verticalAlign="bottom" />
@@ -249,13 +255,13 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     </div>
 
                     {/* 4. Brand Strategy Heatmap */}
-                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 w-full" style={{ pageBreakInside: 'avoid' }}>
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Brand Strategy Heatmap</h3>
                         <div className="w-full text-[10px] sm:text-xs">
-                            <table className="w-full text-left text-slate-600 border border-slate-200 table-fixed">
+                            <table className="w-full text-left text-slate-600 border border-slate-200">
                                 <thead className="bg-slate-50">
                                     <tr>
-                                        <th className="px-2 py-2 font-semibold text-slate-800 border-b border-r bg-slate-100 max-w-[60px] truncate">Brand</th>
+                                        <th className="px-3 py-2 font-semibold text-slate-800 border-b border-r bg-slate-100 min-w-[100px] whitespace-nowrap">Brand</th>
                                         {focusCategoriesArray.map(fc => (
                                             <th key={fc} className="px-2 py-2 font-semibold text-slate-700 border-b text-center break-words leading-tight">{fc}</th>
                                         ))}
@@ -264,7 +270,7 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                                 <tbody>
                                     {brandFocusData.map((dataItem, idx) => (
                                         <tr key={idx} className="border-b last:border-0 hover:bg-slate-50 transition-colors">
-                                            <td className="px-4 py-3 font-bold text-slate-900 border-r bg-slate-50 truncate max-w-[120px]">{dataItem.name}</td>
+                                            <td className="px-3 py-3 font-bold text-slate-900 border-r bg-slate-50 whitespace-nowrap">{dataItem.name}</td>
                                             {focusCategoriesArray.map(fc => {
                                                 const val = dataItem[fc] || 0;
                                                 const opacity = Math.min(val / 10, 1) * 0.9 + 0.1;
@@ -278,6 +284,31 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                                     ))}
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    {/* 5. Overall Brand Sentiment Landscape */}
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 w-full" style={{ pageBreakInside: 'avoid' }}>
+                        <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Industry Sentiment Snapshot</h3>
+                        <div className="h-64">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={brandSentimentData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} />
+                                    <XAxis type="number" hide />
+                                    <YAxis dataKey="name" type="category" width={80} tick={{ fontSize: 11, fill: '#475569', fontWeight: 'bold' }} axisLine={false} tickLine={false} />
+                                    <Tooltip />
+                                    <Legend wrapperStyle={{ fontSize: "11px", paddingTop: "10px" }} verticalAlign="bottom" />
+                                    <Bar dataKey="Positive" stackId="a" fill="#10b981">
+                                        <LabelList dataKey="Positive" position="center" style={{ fontSize: '10px', fill: '#fff', fontWeight: 'bold' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                    <Bar dataKey="Neutral" stackId="a" fill="#fcd34d">
+                                        <LabelList dataKey="Neutral" position="center" style={{ fontSize: '10px', fill: '#fff', fontWeight: 'bold' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                    <Bar dataKey="Negative" stackId="a" fill="#ef4444" radius={[0, 4, 4, 0]}>
+                                        <LabelList dataKey="Negative" position="center" style={{ fontSize: '10px', fill: '#fff', fontWeight: 'bold' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
                         </div>
                     </div>
 
@@ -406,58 +437,67 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
     }
 
     if (renderChart === 'Brand Sentiment & Competency') {
+        // Each brand section passes a unique renderIndex (0, 1, 2...)
+        // so we render ONLY that one brand, not all of them.
         const bfData = brandFocusData[renderIndex] || brandFocusData[0];
-        const brand = bfData?.name || "Unknown Brand";
+        if (!bfData) return null;
+
+        const brand = bfData.name || "Unknown Brand";
         const sentimentRow = brandSentimentData.find(s => s.name === brand) || { Positive: 0, Neutral: 0, Negative: 0 };
         const sentimentArr = [
             { name: 'Positive', value: sentimentRow.Positive || 0, fill: '#10b981' },
             { name: 'Neutral', value: sentimentRow.Neutral || 0, fill: '#fcd34d' },
             { name: 'Negative', value: sentimentRow.Negative || 0, fill: '#ef4444' }
         ];
-
-        const localBrandRadarData = brandRadarData.map(d => ({
-            ...d,
-            metric: `${d.metric}: ${d[brand] || 0}`
-        }));
+        const localBrandRadarData = brandRadarData.map(d => ({ ...d }));
 
         return (
-            <div className="my-8 space-y-8 page-break-inside-avoid">
-                {/* Per-Brand Radar & Sentiment side-by-side for the current brand only */}
-                <div className="space-y-6">
-                    <h3 className="font-bold text-slate-800 mt-2 tracking-tight uppercase text-sm">{brand} Competency Dashboard</h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner">
+            <div className="my-8 shadow-sm bg-white p-6 border border-slate-200 rounded-xl space-y-6" style={{ pageBreakInside: 'avoid' }}>
+                <h3 className="font-bold text-slate-800 mt-2 tracking-tight uppercase text-sm">{brand} Competency Dashboard</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    {/* Radar Chart side */}
+                    <div className="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner flex flex-col justify-between">
                         <div>
                             <h4 className="font-bold text-indigo-900 mb-2 truncate text-center">{brand} Competency</h4>
                             <div className="h-64">
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <RadarChart cx="50%" cy="50%" outerRadius="60%" data={localBrandRadarData}>
+                                    <RadarChart cx="50%" cy="50%" outerRadius="65%" data={localBrandRadarData}>
                                         <PolarGrid />
                                         <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fontWeight: 'bold' }} dy={4} />
                                         <PolarRadiusAxis domain={[0, 10]} angle={30} />
                                         <Radar name={brand} dataKey={brand} stroke="#4f46e5" fill="#4f46e5" fillOpacity={0.5} />
-                                        <Tooltip />
                                     </RadarChart>
                                 </ResponsiveContainer>
                             </div>
                         </div>
-                        <div>
-                            <h4 className="font-bold text-indigo-900 mb-2 truncate text-center">{brand} Sentiment</h4>
-                            <div className="h-64 pt-4">
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart data={sentimentArr} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
-                                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: '500', fill: '#475569' }} axisLine={false} tickLine={false} />
-                                        <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
-                                        <Tooltip />
-                                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-                                            {sentimentArr.map((entry, index) => (
-                                                <Cell key={`cell-${index}`} fill={entry.fill} />
-                                            ))}
-                                            <LabelList dataKey="value" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#334155' }} />
-                                        </Bar>
-                                    </BarChart>
-                                </ResponsiveContainer>
-                            </div>
+                        {/* Static Score Cards — no hover needed for PDF */}
+                        <div className="mt-6 grid grid-cols-3 gap-2">
+                            {localBrandRadarData.map((d, i) => (
+                                <div key={i} className="text-center p-2 bg-white rounded shadow-sm border border-slate-200">
+                                    <div className="text-[10px] text-slate-500 font-semibold uppercase tracking-tight truncate">{d.metric}</div>
+                                    <div className="text-sm font-black text-indigo-700">{d[brand] || 0}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Sentiment side */}
+                    <div className="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-inner">
+                        <h4 className="font-bold text-indigo-900 mb-2 truncate text-center">{brand} Sentiment</h4>
+                        <div className="h-64 pt-4">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={sentimentArr} margin={{ top: 20, right: 20, left: 0, bottom: 0 }}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                    <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: '500', fill: '#475569' }} axisLine={false} tickLine={false} />
+                                    <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+                                    <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                                        {sentimentArr.map((entry, index) => (
+                                            <Cell key={`cell-${index}`} fill={entry.fill} />
+                                        ))}
+                                        <LabelList dataKey="value" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#334155' }} />
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
                         </div>
                     </div>
                 </div>
@@ -466,6 +506,7 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
     }
 
     if (renderChart === 'Emerging Trend Radar') {
+
         return (
             <div className="bg-white p-8 rounded-xl shadow-sm border border-slate-200 my-8 page-break-inside-avoid">
                 <div className="text-center mb-6">

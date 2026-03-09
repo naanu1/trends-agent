@@ -98,8 +98,8 @@ export default function NewWorkflowRunner() {
     };
 
     return (
-        <div className="flex gap-6 h-full flex-1 min-h-0 relative">
-            <aside className="w-80 flex-shrink-0 bg-white border border-gray-200 rounded-lg p-5 shadow-sm overflow-y-auto hidden md:block">
+        <div className="flex gap-6 h-full flex-1 min-h-0 relative print:block print:h-auto">
+            <aside className="w-80 flex-shrink-0 bg-white border border-gray-200 rounded-lg p-5 shadow-sm overflow-y-auto hidden md:block print:hidden">
                 <h2 className="text-lg font-semibold flex items-center gap-2 mb-6 text-slate-900 border-b pb-3">
                     <Settings2 className="w-5 h-5 text-indigo-500" />
                     Intelligence Settings
@@ -193,9 +193,9 @@ export default function NewWorkflowRunner() {
                 </div>
             </aside>
 
-            <div className="flex-1 bg-white border border-gray-200 rounded-lg shadow-sm flex flex-col min-h-0 overflow-hidden">
+            <div className="flex-1 bg-white border border-gray-200 rounded-lg shadow-sm flex flex-col min-h-0 overflow-visible print:block print:border-none print:shadow-none">
                 {/* Toggle Viewer Scope */}
-                <div className="border-b border-gray-200 flex px-2 bg-slate-50">
+                <div className="border-b border-gray-200 flex px-2 bg-slate-50 print:hidden">
                     <button
                         onClick={() => setViewMode('user')}
                         className={`px-4 py-3 text-sm font-semibold transition-colors ${viewMode === 'user' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-500 hover:text-slate-800'}`}
@@ -210,7 +210,7 @@ export default function NewWorkflowRunner() {
                     </button>
                 </div>
 
-                <div className="flex-1 overflow-auto bg-white p-6 relative">
+                <div className="flex-1 overflow-visible bg-white p-6 relative print:block print:p-0">
                     {viewMode === 'user' ? (
                         <UserSpace
                             logs={logs}

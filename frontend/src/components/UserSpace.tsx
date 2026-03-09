@@ -2,13 +2,12 @@ import { useState, useEffect } from "react";
 import { Loader2, CheckCircle2, ShieldCheck, ChevronDown, ChevronUp, Beaker, TrendingUp, Presentation, Download } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import html2canvas from 'html2canvas';
-import jsPDF from 'jspdf';
 import DashboardVisualizations from "./DashboardVisualizations";
 
 export default function UserSpace({ logs, isRunning, finalReport, consultingAddendum, scoredTrendsData }: { logs: any[], isRunning: boolean, finalReport: string | null, consultingAddendum?: string | null, scoredTrendsData?: any | null }) {
     const [expandedLog, setExpandedLog] = useState<number | null>(null);
     const [activeReportTab, setActiveReportTab] = useState<number>(1);
+    const [isPdfGenerating, setIsPdfGenerating] = useState(false);
 
     // Automatically expand the most recent log as it streams in!
     useEffect(() => {
@@ -30,8 +29,100 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
         setExpandedLog(expandedLog === index ? null : index);
     };
 
-    const handleDownloadPDF = async () => {
-        window.print();
+    const handleDownloadPDF = () => {
+        const STYLE_ID = 'pdf-nuclear-override';
+
+        // Remove any leftover style from a previous failed attempt
+        const existing = document.getElementById(STYLE_ID);
+        if (existing) existing.remove();
+
+        // Step 1: show all tabs (isPdfGenerating=true collapses the 'hidden' class)
+        setIsPdfGenerating(true);
+
+        // Step 2: Wait for React to re-render expanded tabs, THEN inject CSS + print
+        setTimeout(() => {
+            const style = document.createElement('style');
+            style.id = STYLE_ID;
+            // This CSS runs ONLY during @media print.
+            // It nukes every overflow/height/flex constraint in the entire page
+            // so Chrome's print renderer sees an infinitely tall document.
+            style.textContent = `
+                @media print {
+                    @page { margin: 12mm; size: A4 portrait; }
+
+                    html, body {
+                        height: auto !important;
+                        min-height: 0 !important;
+                        overflow: visible !important;
+                        background: #fff !important;
+                    }
+
+                    /* Kill the top-level app shell constraints */
+                    body > #__next,
+                    body > #__next > div,
+                    body > #__next > div > main {
+                        display: block !important;
+                        height: auto !important;
+                        min-height: 0 !important;
+                        overflow: visible !important;
+                        max-height: none !important;
+                        flex: none !important;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        width: 100% !important;
+                    }
+
+                    /* Kill any flex or grid container height clamping */
+                    div[class*="flex"],
+                    div[class*="grid"] {
+                        height: auto !important;
+                        min-height: 0 !important;
+                        overflow: visible !important;
+                    }
+
+                    /* Hide non-report UI entirely */
+                    header,
+                    aside,
+                    [class*="print:hidden"],
+                    .pdf-hide {
+                        display: none !important;
+                    }
+
+                    /* The report container must expand to its full natural height */
+                    #executive-report-container,
+                    #executive-report-container * {
+                        overflow: visible !important;
+                        max-height: none !important;
+                    }
+
+                    /* Let recharts SVGs keep their declared dimensions */
+                    .recharts-wrapper,
+                    .recharts-surface {
+                        overflow: visible !important;
+                    }
+
+                    /* Decent page-break handling */
+                    h1, h2, h3 { page-break-after: avoid; }
+                    tr, li, p  { page-break-inside: avoid; }
+                }
+            `;
+            document.head.appendChild(style);
+
+            // Step 3: Print
+            window.print();
+
+            // Step 4: Cleanup after the print dialog closes
+            const cleanup = () => {
+                const s = document.getElementById(STYLE_ID);
+                if (s) s.remove();
+                setIsPdfGenerating(false);
+                window.removeEventListener('afterprint', cleanup);
+            };
+            window.addEventListener('afterprint', cleanup);
+
+            // Fallback cleanup in case afterprint never fires (some browsers)
+            setTimeout(cleanup, 8000);
+        }, 350);
     };
 
     // Parse the markdown string into highly aesthetic sections so the user doesn't get a huge wall of text!
@@ -63,10 +154,10 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
     const reportTabs = parseReportSections();
 
     return (
-        <div className="flex flex-col gap-8 max-w-4xl mx-auto pb-20">
+        <div className="flex flex-col gap-8 max-w-4xl mx-auto pb-20 print:block">
 
             {/* Simulation Stepper Logic */}
-            <div className="space-y-4 print:hidden">
+            <div className="space-y-4 print:hidden pdf-hide">
                 {logs.map((log, index) => {
                     const isAgent2 = log.agent.includes("Agent 2");
                     const isExpanded = expandedLog === index;
@@ -139,17 +230,18 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                         <h2 className="text-2xl font-bold text-slate-800">Executive Consulting Report</h2>
                         <button
                             onClick={handleDownloadPDF}
-                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition print:hidden"
+                            disabled={isPdfGenerating}
+                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition print:hidden disabled:opacity-60 disabled:cursor-wait"
                         >
-                            <Download className="w-4 h-4" /> Export as PDF
+                            {isPdfGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating PDF...</> : <><Download className="w-4 h-4" /> Export as PDF</>}
                         </button>
                     </div>
 
                     {reportTabs.length > 0 && (
-                        <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
+                        <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-visible print:block print:overflow-visible">
 
                             {/* Modern Saas Tab Bar */}
-                            <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto print:hidden">
+                            <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto print:hidden pdf-hide">
                                 {reportTabs.map((tab, idx) => {
                                     const Icon = tab.icon;
                                     const isActive = activeReportTab === idx;
@@ -172,8 +264,11 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                 let markdownContent = tab.content;
                                 if (!markdownContent) return null;
 
+                                // Show ALL tabs when generating PDF (so canvas captures everything)
+                                const isVisible = isActive || isPdfGenerating;
+
                                 return (
-                                    <div key={idx} className={`${isActive ? 'block' : 'hidden print:block'} p-10 bg-white`}>
+                                    <div key={idx} className={`${isVisible ? 'block' : 'hidden'} p-10 bg-white`} style={isPdfGenerating && idx > 0 ? { borderTop: '3px solid #e2e8f0', marginTop: '0' } : {}}>
                                         <div>
                                             {(() => {
 
@@ -211,9 +306,9 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                                                 remarkPlugins={[remarkGfm]}
                                                                 components={{
                                                                     h1: ({ node, ...props }) => <h1 className="text-3xl font-extrabold text-slate-900 mt-10 mb-6 tracking-tight border-b pb-4" {...props} />,
-                                                                    h2: ({ node, ...props }) => <h2 className="text-2xl font-bold text-slate-800 mt-10 mb-4 tracking-tight" {...props} />,
-                                                                    h3: ({ node, ...props }) => <h3 className="text-xl font-semibold text-indigo-700 mt-10 mb-3" {...props} />,
-                                                                    p: ({ node, ...props }) => <p className="text-base text-slate-600 leading-relaxed mb-6" {...props} />,
+                                                                    h2: ({ node, ...props }) => <h2 className="text-2xl font-bold text-slate-800 mt-10 mb-4 tracking-tight" style={{ pageBreakAfter: 'avoid' }} {...props} />,
+                                                                    h3: ({ node, ...props }) => <h3 className="text-xl font-semibold text-indigo-700 mt-10 mb-3" style={{ pageBreakAfter: 'avoid' }} {...props} />,
+                                                                    p: ({ node, ...props }) => <p className="text-base text-slate-600 leading-relaxed mb-6" style={{ pageBreakInside: 'avoid' }} {...props} />,
                                                                     ul: ({ node, ...props }) => <ul className="list-disc list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-400" {...props} />,
                                                                     ol: ({ node, ...props }) => <ol className="list-decimal list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-600 font-medium" {...props} />,
                                                                     li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
@@ -225,7 +320,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                                                         }
                                                                         return <strong className="font-semibold text-slate-800" {...props} />;
                                                                     },
-                                                                    table: ({ node, ...props }) => <div className="overflow-x-auto my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
+                                                                    table: ({ node, ...props }) => <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
                                                                     thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-slate-50 border-b border-slate-200" {...props} />,
                                                                     tbody: ({ node, ...props }) => <tbody {...props} />,
                                                                     tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-slate-50 transition-colors" {...props} />,
