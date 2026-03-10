@@ -218,6 +218,7 @@ export default function NewWorkflowRunner() {
                             finalReport={finalReport}
                             consultingAddendum={consultingAddendum}
                             scoredTrendsData={scoredTrendsData}
+                            daysBack={daysBack}
                         />
                     ) : (
                         <DeveloperSpace

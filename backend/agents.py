@@ -6,41 +6,98 @@ import re
 from datetime import datetime
 import textwrap
 def parse_robust_json(text):
-    """Robustly parse JSON even if the LLM includes conversational text or markdown"""
+    """Robustly parse JSON even if the LLM includes conversational text,
+    markdown fences, trailing commas, truncated output, or other defects."""
     if not text:
         raise ValueError("Empty response text")
-    
+
     text = text.strip()
-    # Fix invalid unicode escapes like \u2,600 which crash python's json.loads
-    text = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', text)
-    
-    # Try finding markdown code block
-    match = re.search(r"```(?:json)?(.*?)```", text, re.DOTALL | re.IGNORECASE)
+
+    # ── 1. Strip markdown fences ──────────────────────────────────────────────
+    match = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
     if match:
         text = match.group(1).strip()
-    
-    # Try locating the first { or [ and the last } or ]
-    start_idx_brace = text.find('{')
-    start_idx_bracket = text.find('[')
-    
-    start_idx = -1
-    if start_idx_brace != -1 and start_idx_bracket != -1:
-        start_idx = min(start_idx_brace, start_idx_bracket)
+
+    # ── 2. Isolate top-level JSON object/array ────────────────────────────────
+    s_brace = text.find('{')
+    s_bracket = text.find('[')
+    if s_brace == -1 and s_bracket == -1:
+        raise ValueError("No JSON structure found")
+    if s_brace == -1:
+        start = s_bracket
+        close = ']'
+    elif s_bracket == -1:
+        start = s_brace
+        close = '}'
     else:
-        start_idx = max(start_idx_brace, start_idx_bracket)
-      
-    if start_idx != -1:
-        end_char = '}' if text[start_idx] == '{' else ']'
-        end_idx = text.rfind(end_char)
-        if end_idx != -1:
-            try:
-                candidate = text[start_idx:end_idx+1]
-                return json.loads(candidate)
-            except:
-                pass
-                
-    # Fallback
-    return json.loads(text)
+        start = min(s_brace, s_bracket)
+        close = '}' if text[start] == '{' else ']'
+
+    end = text.rfind(close)
+    if end == -1:
+        raise ValueError("No closing bracket found")
+    text = text[start:end + 1]
+
+    def attempt_repairs(s):
+        """Apply a sequence of heuristic repairs and return list of candidates to try."""
+        candidates = [s]  # always try raw first
+
+        # Remove control characters except standard whitespace
+        cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', s)
+        candidates.append(cleaned)
+
+        # Fix invalid unicode escapes  e.g. \u2,600
+        fixed_uni = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', cleaned)
+        candidates.append(fixed_uni)
+
+        # Remove trailing commas before } or ]
+        no_trail = re.sub(r',\s*([\]}])', r'\1', fixed_uni)
+        candidates.append(no_trail)
+
+        # Remove trailing comma at very end before closing brace/bracket
+        no_trail2 = re.sub(r',\s*$', '', no_trail.rstrip())
+        if not no_trail2.endswith(('}', ']')):
+            no_trail2 += close
+        candidates.append(no_trail2)
+
+        # Replace single-quoted strings with double-quoted (simple heuristic)
+        single_to_double = re.sub(r"(?<!\\)'([^']*?)(?<!\\)'", r'"\1"', no_trail)
+        candidates.append(single_to_double)
+
+        # Truncation repair: close all open brackects/braces
+        def close_open(raw):
+            stack = []
+            in_str = False
+            esc = False
+            for ch in raw:
+                if esc:
+                    esc = False
+                    continue
+                if ch == '\\':
+                    esc = True
+                    continue
+                if ch == '"' and not esc:
+                    in_str = not in_str
+                    continue
+                if in_str:
+                    continue
+                if ch in ('{', '['):
+                    stack.append('}' if ch == '{' else ']')
+                elif ch in ('}', ']') and stack:
+                    stack.pop()
+            return raw + ''.join(reversed(stack))
+
+        candidates.append(close_open(no_trail))
+
+        return candidates
+
+    for candidate in attempt_repairs(text):
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+
+    raise ValueError(f"All JSON repair attempts failed. First 200 chars: {text[:200]}")
 
 def get_agent_llm(state, agent_name, temperature=0.1):
     """Helper to fetch the exact LLM specified for an agent"""
@@ -422,55 +479,90 @@ def agent3_gatekeeper(state, entity_type, entity_name, raw_data):
         return [], log_entry
 
 
+def _run_agent4_call(llm, prompt_text, label):
+    """Run one Agent 4 sub-call with parse + repair + retry."""
+    res, log_entry = track_llm_call(llm, prompt_text, label)
+    for attempt in range(2):
+        try_text = res.content if attempt == 0 else None
+        if attempt == 1:
+            print(f"{label} JSON parse failed — retrying with JSON-fix prompt")
+            fix_prompt = (
+                "The following text is supposed to be valid JSON but has syntax errors. "
+                "Output ONLY the corrected, valid JSON object with no explanation, "
+                "no markdown fences, and no extra text.\n\n"
+                + res.content[:14000]
+            )
+            try:
+                fix_res = llm.invoke(fix_prompt)
+                try_text = fix_res.content
+            except Exception as fe:
+                print(f"{label} JSON-fix call failed: {fe}")
+                break
+        try:
+            data = parse_robust_json(try_text)
+            if attempt == 1:
+                print(f"{label} JSON recovered on retry.")
+            return data, log_entry
+        except Exception as e:
+            print(f"{label} parse attempt {attempt+1} failed: {e}")
+    print(f"{label}: all parse attempts failed.")
+    return {}, log_entry
+
+
 def agent4_scoring_clustering(state):
     print("--- AGENT 4: Scoring & Clustering Analyst ---")
     llm = get_agent_llm(state, "agent4")
-    
+
     ind_data = json.dumps(state["extracted_industry_data"])
     brand_data = json.dumps(state["extracted_brand_data"])
-    
-    provider = state.get("llm_providers", {}).get("agent4", "gemini").lower()
-    if "groq" in provider or "llama" in provider:
-        if len(ind_data) > 85000: ind_data = ind_data[:85000] + "..."
-        if len(brand_data) > 85000: brand_data = brand_data[:85000] + "..."
+
+    # Trim inputs to safe sizes to prevent bloating the input context
+    if len(ind_data) > 60000:   ind_data   = ind_data[:60000]   + "...]"
+    if len(brand_data) > 60000: brand_data = brand_data[:60000] + "...}"
+
+    groq_delay = "groq" in state.get("llm_providers", {}).get("agent4", "gemini").lower()
+    if groq_delay:
         time.sleep(8)
-    else:
-        if len(ind_data) > 85000: ind_data = ind_data[:85000] + "..."
-        if len(brand_data) > 85000: brand_data = brand_data[:85000] + "..."
-    
-    prompt = f"""
-    You are a Lead Market Research Analyst. 
-    I am providing you with extracted JSON data: 1 for the {state['industry']} industry, and 1 for each brand: {state['brands']}. 
 
-    STRICT MATHEMATICAL & DATA RULES (CRITICAL):
-    1. TREND SCORE (1-100): Calculate a 'trend_score' using: Topic Frequency + Growth Rate + Source Diversity + Brand Participation.
-    2. MOMENTUM SCORE: Use [Low, Medium, High, Explosive] based on: Mention growth, Velocity change, Media pickup.
-    3. CONFIDENCE SCORE: Calculate percentage based on: Source credibility (35%), Topic consistency (25%), Cross platform presence (25%), Evidence depth (15%).
-    4. GROWTH RATE MATH (CRITICAL FIX): NEVER output "+999%" or "Inf%". If Week 1 is 0, output "N/A". If Week 4 > Week 1, output a realistic positive percentage (e.g., "+45%"). If Week 4 < Week 1, output a negative percentage (e.g., "-25%").
-    5. COMPETITIVE SIGNALS (CRITICAL FIX): You MUST provide at least one competitive signal for EVERY brand trend. DO NOT LEAVE THE ARRAY EMPTY. If no direct competitor is mentioned in the text, you must output: [{{"competitor": "Broader Market", "signal": "General industry shift"}}]
+    # ─────────────────────────────────────────────────────────────────────────
+    # SHARED RULES block (injected into both sub-prompts)
+    # ─────────────────────────────────────────────────────────────────────────
+    SHARED_RULES = f"""
+    You are a Lead Market Research Analyst for the {state['industry']} industry.
+    Brands in scope: {state['brands']}.
 
-    TASK 1: TOP INDUSTRY TRENDS
-    Group similar events to create EXACTLY 10 Top Industry Trends (IMPACT Framework). Include the 4 'radar_metrics' (score 1-10).
+    SCORING RULES:
+    1. TREND SCORE (1-100): Topic Frequency + Growth Rate + Source Diversity + Brand Participation.
+    2. MOMENTUM: Low / Medium / High / Explosive  (based on mention growth, velocity, media pickup).
+    3. CONFIDENCE %: Source credibility 35%, Topic consistency 25%, Cross-platform 25%, Evidence depth 15%.
+    4. GROWTH RATE: If Week_1=0 output "N/A". Use realistic values like "+45%" or "-20%". Never "+999%".
+    5. COMPETITIVE SIGNALS: At least one per brand trend. If none found use [{{"competitor": "Broader Market", "signal": "General industry shift"}}].
 
-    TASK 2: BRAND TRENDS & COMPARATIVE ANALYTICS
-    For each brand, identify EXACTLY 4 trends. Generate brand_sentiment_counts, brand_category_focus, and brand_competency_matrix.
+    JSON RULES (NEVER VIOLATE):
+    A. No unescaped " inside strings — rephrase or escape as \\".
+    B. No trailing commas before ] or }}.
+    C. Never truncate — close every {{ and [ you open.
+    D. Output ONLY raw valid JSON, no markdown fences, no extra text.
+    """
 
-    TASK 3: COMPETITIVE OVERLAP & GLOBAL SIGNALS
-    Identify share_of_voice_percentages, shared_trends, unique_trends, and global_signals (Assign severity/impact).
+    # ─────────────────────────────────────────────────────────────────────────
+    # SUB-CALL A: Industry Trends only  (~20-25k output tokens)
+    # ─────────────────────────────────────────────────────────────────────────
+    PROMPT_A = SHARED_RULES + f"""
+    TASK: Analyze the industry data below. Output EXACTLY 10 top industry trends.
 
-    DATA:
-    Industry Data: {ind_data}
-    Brand Data: {brand_data}
+    Industry Data:
+    {ind_data}
 
-    OUTPUT FORMAT (STRICT JSON):
+    OUTPUT FORMAT — output ONLY this JSON object, nothing else:
     {{
       "industry_trends": [
         {{
           "trend_name": "String",
           "trend_score": 85,
           "strategic_category": "String",
-          "short_description": "String",
-          "why_trending": "String",
+          "short_description": "String — max 2 sentences",
+          "why_trending": "String — max 2 sentences",
           "momentum_indicator": "Low/Medium/High/Explosive",
           "week_by_week_momentum": {{"Week_1": 0, "Week_2": 0, "Week_3": 0, "Week_4": 0}},
           "confidence_score_percent": 90,
@@ -479,34 +571,53 @@ def agent4_scoring_clustering(state):
              "Identify": ["String"],
              "Motive": ["String"],
              "Perception": {{"Positive": ["String"], "Negative": ["String"], "Neutral": ["String"]}},
-             "Attributes": ["String"],
+             "Attributes": ["String — max 8 items"],
              "Channel_Distribution": {{"News": "100%", "Twitter/X": "0%", "Blogs": "0%", "Forums": "0%", "Other": "0%"}},
-             "Timeline": [{{"date": "YYYY-MM-DD", "event": "String"}}]
+             "Timeline": [{{"date": "YYYY-MM-DD", "event": "String — max 8 words"}}]
           }},
           "emerging_trend_data": {{
-             "growth_rate_percent": "String", 
+             "growth_rate_percent": "String",
              "early_signal": "Declining/Stable/Emerging",
              "radar_metrics": {{"growth_rate": 8, "industry_coverage": 5, "consumer_interest": 7, "brand_adoption": 4}}
           }}
         }}
-      ],
+      ]
+    }}
+    """
+
+    print("  Agent 4A: Generating industry trends...")
+    data_a, log_a = _run_agent4_call(llm, PROMPT_A, "Agent 4A (Industry Trends)")
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # SUB-CALL B: Brand Trends + Competitive Analysis  (~20-30k output tokens)
+    # ─────────────────────────────────────────────────────────────────────────
+    PROMPT_B = SHARED_RULES + f"""
+    TASK: Analyze the brand data below. For each brand output EXACTLY 4 trends.
+    Also produce competitive_analysis, global_signals, and strategic_recommendations.
+
+    Brand Data:
+    {brand_data}
+
+    OUTPUT FORMAT — output ONLY this JSON object, nothing else:
+    {{
       "brand_trends": {{
         "BrandName": {{
           "trends": [
             {{
               "trend_name": "String",
-              "what": "String",
-              "why": "String",
-              "so_what": "String",
-              "now_what": "String",
+              "what": "String — max 2 sentences",
+              "why": "String — max 1 sentence",
+              "so_what": "String — max 1 sentence",
+              "now_what": "String — max 1 sentence",
+              "supporting_sources": [{{"url": "String", "date": "YYYY-MM-DD", "source_name": "String"}}],
               "competitive_signals": [{{"competitor": "String", "signal": "String"}}],
-              "risks": ["String"],
-              "opportunities": ["String"]
+              "risks": ["String — max 3 items"],
+              "opportunities": ["String — max 3 items"]
             }}
           ],
           "brand_competency_matrix": {{"Innovation": 8, "Market Presence": 9, "Resilience": 7}},
           "brand_sentiment_counts": {{"Positive": 3, "Neutral": 1, "Negative": 0}},
-          "brand_category_focus": {{"Product Innovation": 2, "Pricing": 1}}
+          "brand_category_focus": {{"Product Innovation": 2, "Technology": 1}}
         }}
       }},
       "competitive_analysis": {{
@@ -524,17 +635,27 @@ def agent4_scoring_clustering(state):
          "long_term": ["String"]
       }}
     }}
-    ONLY output valid JSON.
     """
-    
-    res, log_entry = track_llm_call(llm, prompt, "Agent 4 (Scoring Module)")
-    
-    try:
-        data = parse_robust_json(res.content)
-        return {"scored_trends": data, "run_logs": [log_entry]}
-    except Exception as e:
-        print(f"Error parsing Agent 4 JSON: {e}")
-        return {"scored_trends": {}, "run_logs": [log_entry]}
+
+    print("  Agent 4B: Generating brand trends + competitive analysis...")
+    data_b, log_b = _run_agent4_call(llm, PROMPT_B, "Agent 4B (Brand Trends)")
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Merge both halves into one combined scored_trends object
+    # ─────────────────────────────────────────────────────────────────────────
+    merged = {}
+    merged["industry_trends"] = data_a.get("industry_trends", [])
+    merged["brand_trends"] = data_b.get("brand_trends", {})
+    merged["competitive_analysis"] = data_b.get("competitive_analysis", {})
+    merged["global_signals"] = data_b.get("global_signals", {})
+    merged["strategic_recommendations"] = data_b.get("strategic_recommendations", {})
+
+    combined_log = log_a
+    combined_log["agent"] = "Agent 4 (Scoring Module)"
+    combined_log["output_tokens"] = log_a.get("output_tokens", 0) + log_b.get("output_tokens", 0)
+    combined_log["time_taken"] = log_a.get("time_taken", 0) + log_b.get("time_taken", 0)
+
+    return {"scored_trends": merged, "run_logs": [combined_log]}
 
 
 def agent5_strategist(state):
@@ -567,8 +688,11 @@ def agent5_strategist(state):
     | Emerging Trends | [Number] |
 
     **Top Emerging Industry Themes**
-    * [Theme 1]
+    * [Theme 1 — most important emerging trend name]
     * [Theme 2]
+    * [Theme 3]
+    * [Theme 4]
+    * [Theme 5]
 
     # 2. Industry Trend Landscape
     [RENDER_CHART: All-In-One Executive Hook]
@@ -578,13 +702,26 @@ def agent5_strategist(state):
     
     ### Trend: [trend_name]
     **Trend Score:** [trend_score]/100
-    *(Methodology: Topic Frequency + Growth Rate + Source Diversity + Brand Participation)*
-    
+
+    | Score Component | Score | Max | Basis |
+    | :--- | :--- | :--- | :--- |
+    | Topic Frequency | [compute: min(total_weekly_mentions * 7, 30)] | 30 | Total weekly mentions in data |
+    | Growth Rate | [compute: 25 if growth>100%, 18 if growth>0%, 10 if 0%, 5 if N/A] | 25 | growth_rate_percent field |
+    | Source Diversity | [compute: min(source_count * 8, 25)] | 25 | Number of supporting sources |
+    | Brand Participation | [compute: trend_score minus above three, min 0] | 20 | Brands actively participating |
+    | **Total** | **[trend_score]** | **100** | |
+
     **Trend Summary:** [short_description]
     **Why It's Trending:** [why_trending]
     
     **Momentum Indicator:** Trend Growth: [momentum_indicator]
-    *(Scale: Low / Medium / High / Explosive - based on Mention growth, Velocity change, Media pickup)*
+    *(Scale: Low / Medium / High / Explosive)*
+
+    | Momentum Factor | Observed |
+    | :--- | :--- |
+    | Mention Growth (W1→W4) | [Week_4 vs Week_1 trend, e.g. +3 mentions] |
+    | Velocity Change | [peak week vs average, e.g. Week 4 = 3x avg] |
+    | Media Pickup | [number of sources covering this trend] |
     
     | Week | Mentions |
     | :--- | :--- |
@@ -594,7 +731,13 @@ def agent5_strategist(state):
     | Week 4 | [Week_4] |
 
     **Confidence Score:** [confidence_score_percent]%
-    *(Factors considered: Source credibility 35%, Topic consistency 25%, Cross platform presence 25%, Evidence depth 15%)*
+
+    | Confidence Factor | Weight | Contribution | Rationale |
+    | :--- | :--- | :--- | :--- |
+    | Source Credibility | 35% | [confidence_score_percent * 0.35, rounded]% | [e.g. reputable news outlets] |
+    | Topic Consistency | 25% | [confidence_score_percent * 0.25, rounded]% | [consistent across sources] |
+    | Cross-Platform Presence | 25% | [confidence_score_percent * 0.25, rounded]% | [e.g. News only = lower, multi-channel = higher] |
+    | Evidence Depth | 15% | [confidence_score_percent * 0.15, rounded]% | [number and quality of evidence points] |
 
     **Evidence Sources:** 
     
@@ -656,6 +799,12 @@ def agent5_strategist(state):
     | :--- | :--- |
     | [Competitor] | [Signal] |
 
+    **Evidence Sources:**
+
+    | Source | Date | Link |
+    | :--- | :--- | :--- |
+    | [Source Name from supporting_sources] | [Date] | [URL] |
+
     **Risks**
     * [List risks]
     
@@ -677,6 +826,8 @@ def agent5_strategist(state):
     [RENDER_CHART: Emerging Trend Radar]
     Measures: Growth rate, Industry coverage, Consumer interest, Brand adoption
 
+    [RENDER_CHART: Trend Timeline]
+
     # 7. Risk & Opportunity Signals
     **Risk Signals**
     
@@ -689,6 +840,9 @@ def agent5_strategist(state):
     | Opportunity | Impact |
     | :--- | :--- |
     | [Opportunity] | [Impact] |
+
+    [RENDER_CHART: Risk vs Opportunity Matrix]
+    [RENDER_CHART: Sentiment Distribution]
 
     # 8. Strategic Recommendations
     **Immediate Actions**
@@ -711,34 +865,90 @@ def agent5_strategist(state):
 
 
 def agent8_strategic_consultant(state):
-    print("--- AGENT 8: McKinsey Strategic Consultant ---")
-    llm = get_agent_llm(state, "agent8", temperature=0.4) # Slightly higher temp for strategic creativity
+    print("--- AGENT 8: Executive Strategic Consultant ---")
+    llm = get_agent_llm(state, "agent8", temperature=0.3)
     
-    json_data = json.dumps(state.get("scored_trends", {}))
+    scored = json.dumps(state.get("scored_trends", {}))
+    brands_str = ', '.join(state.get('brands', []))
+    industry = state.get('industry', 'the industry')
+    days_back = state.get('days_back', 30)
     
     prompt = textwrap.dedent(f"""
-    You are a Senior Partner at McKinsey.
-    You are advising the CEO of the leading brand among {state['brands']} in the {state['industry']} sector.
+    You are a Senior Partner at a top-tier global strategy consulting firm (McKinsey / BCG level).
+    Your client is the CEO of a company operating in the {industry} sector.
+    Brands under analysis: {brands_str}.
+    Analysis window: Last {days_back} days.
 
-    You have received the following raw market intelligence JSON:
-    {json_data}
+    You have received the following structured market intelligence JSON produced by your research team:
+    {scored}
 
-    TASK: Ignore the general trends. Focus ONLY on the 'brand_competency_matrix' and the 'market_white_space' (if implicitly found in the JSON or synthesize it).
-    Write a brutal, direct "Consulting Addendum" in Markdown.
+    TASK: Produce a premium "Executive Strategic Consulting Addendum" in Markdown.
+    This is a SEPARATE document from the trend report. It elevates the raw data into CEO-level strategy.
+    Be direct, commercial, and insightful. Use precise numbers and data from the JSON. Do NOT hallucinate.
 
-    Structure MUST be exactly:
-    
-    # Consulting Addendum
+    REQUIRED OUTPUT FORMAT (use exactly these section headers):
 
-    ### 1. Brutal Gap Analysis
-    (Compare the brands directly based on their competencies and signals. Who is failing? Who is winning?)
+    # Executive Consulting Report
 
-    ### 2. The White-Space Deep Dive
-    (Expand severely on the detected market_white_space or competitive edge. Why has no one captured this yet? What is the barrier to entry?)
+    ## 1. Strategic Situation Assessment
+    Write a crisp 2-3 paragraph executive overview of where the industry stands RIGHT NOW.
+    What is the most important thing the CEO needs to know immediately?
 
-    ### 3. The 90-Day Attack Plan
-    (Write a literal Week 1 to Week 12 tactical roadmap for the primary brand to steal market share using the white-space).
+    ## 2. Competitive Benchmarking
+    Build a precise comparison table of all brands on key dimensions:
+
+    | Brand | Innovation Score | Market Presence | Resilience | Sentiment (Pos/Neg) | Share of Voice | Key Strength | Critical Gap |
+    | :--- | :---: | :---: | :---: | :--- | :---: | :--- | :--- |
+    [Fill from brand_competency_matrix and brand_sentiment_counts. Be precise.]
+
+    Then write 1-2 paragraphs: who is winning, who is falling behind and why.
+
+    ## 3. SWOT Synthesis (Industry-Level)
+    | Dimension | Insight | Evidence from Data |
+    | :--- | :--- | :--- |
+    | **Strength** | [Key strength observed] | [Specific trend/brand data point] |
+    | **Weakness** | [Key weakness observed] | [Specific trend/brand data point] |
+    | **Opportunity** | [Key opportunity] | [From global_opportunity_signals] |
+    | **Threat** | [Key threat] | [From global_risk_signals] |
+
+    ## 4. Strategic Priority Matrix
+    Rank the top 5 strategic actions by Impact vs. Effort:
+
+    | Priority | Action | Impact | Effort | Time Horizon | Lead Brand |
+    | :---: | :--- | :--- | :--- | :--- | :--- |
+    | 1 | [Action] | High/Med/Low | High/Med/Low | Immediate/90d/6m/1yr | [Brand] |
+    [Fill 5 rows based on opportunities and trends from the data]
+
+    ## 5. Market White-Space: The Untapped Opportunity
+    Identify the single biggest gap in the market that NO brand is currently capturing well.
+    - **What is the gap?** [Describe it precisely]
+    - **Why is it available?** [What barriers have prevented capture so far?]
+    - **Who is best positioned to capture it?** [Which brand and why, based on their competency matrix]
+    - **Estimated value?** [Describe relative market impact]
+
+    ## 6. The 90-Day Attack Plan
+    A concrete week-by-week tactical roadmap for the leading brand to act immediately:
+
+    | Week | Focus Area | Specific Action | Expected Outcome |
+    | :--- | :--- | :--- | :--- |
+    | Week 1-2 | [Area] | [Concrete action] | [Measurable result] |
+    | Week 3-4 | [Area] | [Concrete action] | [Measurable result] |
+    | Week 5-6 | [Area] | [Concrete action] | [Measurable result] |
+    | Week 7-8 | [Area] | [Concrete action] | [Measurable result] |
+    | Week 9-10 | [Area] | [Concrete action] | [Measurable result] |
+    | Week 11-12 | [Area] | [Concrete action] | [Measurable result] |
+
+    ## 7. Risk-Adjusted Investment Signals
+    | Signal | Severity | Recommended Response | Urgency |
+    | :--- | :--- | :--- | :--- |
+    [List top 4 risks from global_risk_signals with specific, actionable responses]
+
+    ## 8. The One Thing
+    End with ONE powerful paragraph — the single most important strategic decision the CEO must make in the next 30 days. Be bold, direct, and specific. Back it with data from the JSON.
+
+    DATA:
+    {scored}
     """)
     
-    res, log_entry = track_llm_call(llm, prompt, "Agent 8 (McKinsey Advisory)")
+    res, log_entry = track_llm_call(llm, prompt, "Agent 8 (Strategic Consultant)")
     return {"consulting_addendum": res.content, "run_logs": [log_entry]}

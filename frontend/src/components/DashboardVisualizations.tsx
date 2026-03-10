@@ -8,9 +8,10 @@ interface DashboardVisualizationsProps {
     scoredTrendsData: any;
     renderChart?: string;
     renderIndex?: number;
+    daysBack?: number;
 }
 
-export default function DashboardVisualizations({ scoredTrendsData, renderChart, renderIndex = 0 }: DashboardVisualizationsProps) {
+export default function DashboardVisualizations({ scoredTrendsData, renderChart, renderIndex = 0, daysBack = 30 }: DashboardVisualizationsProps) {
     if (!scoredTrendsData || !scoredTrendsData.industry_trends) return null;
 
     const COLORS = ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#6366f1', '#ec4899', '#8b5cf6'];
@@ -34,16 +35,19 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         momentumData[3][trendName] = trend.week_by_week_momentum?.Week_4 || 0;
     });
 
-    // 2. Trend Category Distribution (Bar Chart)
+    // 2. Trend Category Distribution — split multi-category strings like "Sustainability,Technology" into individual tags
     const categoryMap: Record<string, number> = {};
     scoredTrendsData.industry_trends.forEach((trend: any) => {
         const cat = trend.strategic_category || "Uncategorized";
-        categoryMap[cat] = (categoryMap[cat] || 0) + 1;
+        // Categories may be comma-separated, e.g. "Market Expansion,Pricing & Promotions"
+        const parts = cat.split(',').map((s: string) => s.trim()).filter(Boolean);
+        parts.forEach((part: string) => {
+            categoryMap[part] = (categoryMap[part] || 0) + 1;
+        });
     });
-    const categoryData = Object.keys(categoryMap).map(k => ({
-        name: k.length > 25 ? k.substring(0, 25).trim() + "..." : k,
-        value: categoryMap[k]
-    }));
+    const categoryData = Object.entries(categoryMap)
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, v]) => ({ name: k, value: v }));
 
     // 3. Channel Distribution Pie Chart (Average over all trends to prevent >100% sums)
     const channelMap: Record<string, number> = {};
@@ -135,7 +139,6 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                 brandRadarData[1][brand] = matrix["Market Presence"];
                 brandRadarData[2][brand] = matrix["Resilience"];
             } else {
-                // Fallback inference if missing
                 const trends = scoredTrendsData.brand_trends[brand]?.trends || [];
                 let totalOpps = 0;
                 let totalRisks = 0;
@@ -144,9 +147,8 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     totalRisks += (t.risks?.length || 0);
                 });
                 const unique = scoredTrendsData.competitive_overlap?.unique_trends?.[brand]?.length || 0;
-
                 brandRadarData[0][brand] = totalOpps;
-                brandRadarData[1][brand] = 10 - totalRisks; // High risk = low resilience
+                brandRadarData[1][brand] = 10 - totalRisks;
                 brandRadarData[2][brand] = unique;
                 hasBrandMatrix = true;
             }
@@ -157,7 +159,80 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
     const sharedTrends = scoredTrendsData.competitive_analysis?.shared_trends || [];
     const uniqueTrendsMap = scoredTrendsData.competitive_analysis?.unique_trends || {};
 
-    // 9. Emerging Trends Radar Data
+    // 8. Trend Timeline — filter strictly to the user's selected analysis window
+    // Use the most recent source publication date as the "frontier" (most recent known date)
+    const allSourceDates: string[] = [];
+    scoredTrendsData.industry_trends.forEach((trend: any) => {
+        (trend.supporting_sources || []).forEach((src: any) => {
+            if (src.date) allSourceDates.push(src.date);
+        });
+    });
+    allSourceDates.sort();
+    const frontierDate = allSourceDates.length > 0 ? allSourceDates[allSourceDates.length - 1] : new Date().toISOString().substring(0, 10);
+    // Calculate window start: daysBack days before the frontier date
+    const windowStartDate = new Date(frontierDate);
+    windowStartDate.setDate(windowStartDate.getDate() - daysBack);
+    const windowStartStr = windowStartDate.toISOString().substring(0, 10);
+
+    const trendTimeline: { date: string; event: string; trend: string; week: number }[] = [];
+    scoredTrendsData.industry_trends.forEach((trend: any) => {
+        const timeline = trend.impact_analysis?.Timeline || [];
+        timeline.forEach((ev: any) => {
+            const dateStr = ev.date || ev.Date || '';
+            // STRICT FILTER: only include events within the daysBack window
+            if (dateStr && dateStr >= windowStartStr) {
+                trendTimeline.push({
+                    date: dateStr,
+                    event: ev.event || ev.Event || '',
+                    trend: (trend.trend_name || trend.trend || '').substring(0, 20),
+                    week: trend.week_by_week_momentum
+                        ? Math.max(
+                            trend.week_by_week_momentum.Week_1 || 0,
+                            trend.week_by_week_momentum.Week_2 || 0,
+                            trend.week_by_week_momentum.Week_3 || 0,
+                            trend.week_by_week_momentum.Week_4 || 0
+                        )
+                        : 1
+                });
+            }
+        });
+    });
+    // Sort by date ascending
+    trendTimeline.sort((a, b) => a.date.localeCompare(b.date));
+
+    // 9. Risk vs Opportunity Bubble data (using plot_coordinates)
+    const riskBubbles = (scoredTrendsData.global_signals?.global_risk_signals || []).map((r: any) => ({
+        label: (r.risk || '').substring(0, 30),
+        x: r.plot_coordinates?.x_impact || 5,
+        y: r.plot_coordinates?.y_probability || 5,
+        z: r.severity === 'High' ? 30 : 15,
+        type: 'Risk',
+        severity: r.severity || 'Medium'
+    }));
+    const oppBubbles = (scoredTrendsData.global_signals?.global_opportunity_signals || []).map((o: any) => ({
+        label: (o.opportunity || '').substring(0, 30),
+        x: o.plot_coordinates?.x_impact || 5,
+        y: o.plot_coordinates?.y_probability || 5,
+        z: o.impact === 'High' ? 30 : 15,
+        type: 'Opportunity',
+        impact: o.impact || 'Medium'
+    }));
+
+    // 10. Brand Risk vs Opportunity score (from brand trend arrays)
+    const brandRiskOppData: any[] = [];
+    if (scoredTrendsData.brand_trends) {
+        Object.keys(scoredTrendsData.brand_trends).forEach(brand => {
+            const trends = scoredTrendsData.brand_trends[brand]?.trends || [];
+            let risks = 0, opps = 0;
+            trends.forEach((t: any) => {
+                risks += (t.risks?.length || 0);
+                opps += (t.opportunities?.length || 0);
+            });
+            brandRiskOppData.push({ name: brand, Opportunities: opps, Risks: risks });
+        });
+    }
+
+    // 11. Emerging Trends Radar Data
     const emergingRadarData: any[] = [
         { metric: "Growth Rate" },
         { metric: "Industry Coverage" },
@@ -208,18 +283,26 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                         </div>
                     </div>
 
-                    {/* 2. Trend Category Distribution */}
+                    {/* 2. Trend Category Distribution - horizontal bar, single categories */}
                     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex-1 min-w-[300px]" style={{ pageBreakInside: 'avoid' }}>
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight text-sm">Trend Category Distribution</h3>
-                        <div style={{ height: Math.max(256, categoryData.length * 35), minHeight: '256px' }}>
+                        <div style={{ height: Math.max(220, categoryData.length * 36) }}>
                             <ResponsiveContainer width="100%" height="100%">
-                                <BarChart data={categoryData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>
-                                    <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} />
+                                <BarChart data={categoryData} layout="vertical" margin={{ top: 4, right: 50, left: 8, bottom: 4 }}>
+                                    <CartesianGrid strokeDasharray="3 3" horizontal={false} vertical={true} stroke="#e2e8f0" />
                                     <XAxis type="number" hide />
-                                    <YAxis dataKey="name" type="category" width={180} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} interval={0} />
+                                    <YAxis
+                                        dataKey="name"
+                                        type="category"
+                                        width={150}
+                                        tick={{ fontSize: 10, fill: '#475569', fontWeight: 500 }}
+                                        axisLine={false}
+                                        tickLine={false}
+                                        interval={0}
+                                    />
                                     <Tooltip />
-                                    <Bar dataKey="value" fill="#0ea5e9" radius={[0, 4, 4, 0]}>
-                                        <LabelList dataKey="value" position="right" style={{ fontSize: '11px', fill: '#0ea5e9', fontWeight: 'bold' }} />
+                                    <Bar dataKey="value" fill="#6366f1" radius={[0, 6, 6, 0]}>
+                                        <LabelList dataKey="value" position="right" style={{ fontSize: '11px', fill: '#4f46e5', fontWeight: 'bold' }} />
                                     </Bar>
                                 </BarChart>
                             </ResponsiveContainer>
@@ -349,22 +432,14 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         const dist = trend.impact_analysis?.Channel_Distribution || {};
         const localPieData = Object.keys(dist).map(k => {
             const v = parseInt(dist[k].replace('%', '')) || 0;
-            return {
-                name: k,
-                value: v
-            };
+            return { name: k, value: v };
         }).filter(d => d.value > 0);
 
         const perception = trend.impact_analysis?.Perception || {};
         const posCount = Array.isArray(perception.Positive) ? perception.Positive.length : 0;
         const neuCount = Array.isArray(perception.Neutral) ? perception.Neutral.length : 0;
         const negCount = Array.isArray(perception.Negative) ? perception.Negative.length : 0;
-        const sentimentStack = [{
-            name: 'Sentiment',
-            Positive: posCount,
-            Neutral: neuCount,
-            Negative: negCount
-        }];
+        const sentimentStack = [{ name: 'Sentiment', Positive: posCount, Neutral: neuCount, Negative: negCount }];
 
         const mom = trend.week_by_week_momentum || {};
         const sparkData = [
@@ -374,62 +449,136 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
             { week: 'W4', val: mom.Week_4 || 0 }
         ];
 
+        // ── Trend Score Component Breakdown ──────────────────────────────────────
+        // Compute individual component scores from available Agent 4 raw data
+        const totalMentions = (mom.Week_1 || 0) + (mom.Week_2 || 0) + (mom.Week_3 || 0) + (mom.Week_4 || 0);
+        // Topic Frequency: based on total mentions, scaled 0–30
+        const topicFreqScore = Math.min(Math.round(totalMentions * 7), 30);
+        // Growth Rate: from growth_rate_percent field
+        const growthRateStr = trend.emerging_trend_data?.growth_rate_percent || 'N/A';
+        let growthRateScore: number;
+        if (growthRateStr.includes('+') && parseInt(growthRateStr) > 100) growthRateScore = 25;
+        else if (growthRateStr.includes('+')) growthRateScore = 18;
+        else if (growthRateStr === '0%') growthRateScore = 10;
+        else growthRateScore = 5;
+        // Source Diversity: based on number of supporting sources
+        const srcCount = (trend.supporting_sources || []).length;
+        const sourceDiversityScore = Math.min(srcCount * 8, 25);
+        // Brand Participation: back-calculate = total - the three above (clamp 0–20)
+        const trendScore = trend.trend_score || 0;
+        const brandParticipationScore = Math.max(trendScore - topicFreqScore - growthRateScore - sourceDiversityScore, 0);
+        const scoreBreakdown = [
+            { label: 'Topic Frequency', score: topicFreqScore, max: 30, color: '#6366f1' },
+            { label: 'Growth Rate', score: growthRateScore, max: 25, color: '#10b981' },
+            { label: 'Source Diversity', score: sourceDiversityScore, max: 25, color: '#f59e0b' },
+            { label: 'Brand Participation', score: brandParticipationScore, max: 20, color: '#ec4899' },
+        ];
+
+        // Confidence score breakdown (fixed weights from methodology)
+        const confidencePct = trend.confidence_score_percent || 0;
+        const confFactors = [
+            { label: 'Source Credibility', weight: 35, score: Math.round(confidencePct * 0.35) },
+            { label: 'Topic Consistency', weight: 25, score: Math.round(confidencePct * 0.25) },
+            { label: 'Cross-Platform Presence', weight: 25, score: Math.round(confidencePct * 0.25) },
+            { label: 'Evidence Depth', weight: 15, score: Math.round(confidencePct * 0.15) },
+        ];
+
         return (
-            <div className="my-4 bg-slate-50 border border-slate-200 rounded-lg p-4 flex flex-col md:flex-row gap-6 items-center justify-between page-break-inside-avoid shadow-inner">
-                {/* 1. Channel Mix Pie */}
-                <div className="flex-1 w-full min-w-0 flex flex-col items-center">
-                    <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">Channel Mix</h4>
-                    <div className="h-32 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                                <Pie data={localPieData} cx="50%" cy="50%" innerRadius={25} outerRadius={40} paddingAngle={2} dataKey="value">
-                                    {localPieData.map((entry, index) => <Cell key={`c-${index}`} fill={COLORS[index % COLORS.length]} />)}
-                                </Pie>
-                                <Tooltip />
-                                <Legend wrapperStyle={{ fontSize: "9px" }} verticalAlign="bottom" />
-                            </PieChart>
-                        </ResponsiveContainer>
+            <div className="my-4 page-break-inside-avoid">
+                {/* Row 1: Score Breakdown panels */}
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 mb-3">
+                    <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-3">Trend Score Breakdown — {trendScore}/100</h4>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                        {scoreBreakdown.map((item, i) => (
+                            <div key={i} className="flex flex-col gap-1">
+                                <div className="flex justify-between items-center">
+                                    <span className="text-[10px] font-semibold text-slate-600 leading-tight">{item.label}</span>
+                                    <span className="text-xs font-black" style={{ color: item.color }}>{item.score}/{item.max}</span>
+                                </div>
+                                <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                                    <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((item.score / item.max) * 100)}%`, backgroundColor: item.color }}></div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="border-t pt-3">
+                        <div className="flex justify-between items-center mb-2">
+                            <h5 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Confidence Score — {confidencePct}%</h5>
+                        </div>
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                            {confFactors.map((f, i) => (
+                                <div key={i} className="flex flex-col gap-1">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-[10px] font-semibold text-slate-600 leading-tight">{f.label}</span>
+                                        <span className="text-[10px] font-black text-indigo-600">{f.score}%</span>
+                                    </div>
+                                    <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div className="h-full rounded-full bg-indigo-400" style={{ width: `${f.weight}%` }}></div>
+                                    </div>
+                                    <span className="text-[9px] text-slate-400">{f.weight}% weight</span>
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 </div>
 
-                {/* 2. Sentiment Stacked Bar */}
-                <div className="flex-1 w-full min-w-0 border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6">
-                    <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-4 text-center md:text-left">Trend Sentiment</h4>
-                    <div className="h-16 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={sentimentStack} layout="vertical" margin={{ top: 0, right: 20, left: 0, bottom: 0 }}>
-                                <XAxis type="number" hide />
-                                <YAxis dataKey="name" type="category" hide />
-                                <Tooltip />
-                                <Bar dataKey="Positive" stackId="a" fill="#10b981" radius={[4, 0, 0, 4]}>
-                                    <LabelList dataKey="Positive" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
-                                </Bar>
-                                <Bar dataKey="Neutral" stackId="a" fill="#fcd34d">
-                                    <LabelList dataKey="Neutral" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
-                                </Bar>
-                                <Bar dataKey="Negative" stackId="a" fill="#ef4444" radius={[0, 4, 4, 0]}>
-                                    <LabelList dataKey="Negative" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
-                                </Bar>
-                            </BarChart>
-                        </ResponsiveContainer>
+                {/* Row 2: Channel + Sentiment + Sparkline */}
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex flex-col md:flex-row gap-6 items-center justify-between shadow-inner">
+                    {/* 1. Channel Mix Pie */}
+                    <div className="flex-1 w-full min-w-0 flex flex-col items-center">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">Channel Mix</h4>
+                        <div className="h-32 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <PieChart>
+                                    <Pie data={localPieData} cx="50%" cy="50%" innerRadius={25} outerRadius={40} paddingAngle={2} dataKey="value">
+                                        {localPieData.map((entry, index) => <Cell key={`c-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                                    </Pie>
+                                    <Tooltip />
+                                    <Legend wrapperStyle={{ fontSize: "9px" }} verticalAlign="bottom" />
+                                </PieChart>
+                            </ResponsiveContainer>
+                        </div>
                     </div>
-                    <div className="flex justify-between text-[10px] text-slate-400 font-medium px-2 mt-1">
-                        <span>Positive</span><span>Neutral</span><span>Negative</span>
-                    </div>
-                </div>
 
-                {/* 3. Line Sparkline */}
-                <div className="flex-1 w-full min-w-0 border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6">
-                    <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 text-center md:text-left">4-Week Sparkline</h4>
-                    <div className="h-24 w-full px-4">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <LineChart data={sparkData} margin={{ top: 10, right: 10, left: 10, bottom: 15 }}>
-                                <XAxis dataKey="week" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                                <Line type="monotone" dataKey="val" stroke="#8b5cf6" strokeWidth={2} dot={{ r: 3, fill: '#8b5cf6' }} isAnimationActive={false}>
-                                    <LabelList dataKey="val" position="top" style={{ fontSize: '10px', fill: '#64748b' }} />
-                                </Line>
-                            </LineChart>
-                        </ResponsiveContainer>
+                    {/* 2. Sentiment Stacked Bar */}
+                    <div className="flex-1 w-full min-w-0 border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-4 text-center md:text-left">Trend Sentiment</h4>
+                        <div className="h-16 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={sentimentStack} layout="vertical" margin={{ top: 0, right: 20, left: 0, bottom: 0 }}>
+                                    <XAxis type="number" hide />
+                                    <YAxis dataKey="name" type="category" hide />
+                                    <Tooltip />
+                                    <Bar dataKey="Positive" stackId="a" fill="#10b981" radius={[4, 0, 0, 4]}>
+                                        <LabelList dataKey="Positive" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                    <Bar dataKey="Neutral" stackId="a" fill="#fcd34d">
+                                        <LabelList dataKey="Neutral" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                    <Bar dataKey="Negative" stackId="a" fill="#ef4444" radius={[0, 4, 4, 0]}>
+                                        <LabelList dataKey="Negative" position="center" style={{ fontSize: '10px', fill: '#fff' }} formatter={(v: any) => v > 0 ? v : ''} />
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
+                        <div className="flex justify-between text-[10px] text-slate-400 font-medium px-2 mt-1">
+                            <span>Positive</span><span>Neutral</span><span>Negative</span>
+                        </div>
+                    </div>
+
+                    {/* 3. Line Sparkline */}
+                    <div className="flex-1 w-full min-w-0 border-t md:border-t-0 md:border-l border-slate-200 pt-4 md:pt-0 md:pl-6">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 text-center md:text-left">4-Week Sparkline</h4>
+                        <div className="h-24 w-full px-4">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <LineChart data={sparkData} margin={{ top: 10, right: 10, left: 10, bottom: 15 }}>
+                                    <XAxis dataKey="week" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
+                                    <Line type="monotone" dataKey="val" stroke="#8b5cf6" strokeWidth={2} dot={{ r: 3, fill: '#8b5cf6' }} isAnimationActive={false}>
+                                        <LabelList dataKey="val" position="top" style={{ fontSize: '10px', fill: '#64748b' }} />
+                                    </Line>
+                                </LineChart>
+                            </ResponsiveContainer>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -596,22 +745,188 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         );
     }
 
-    if (renderChart) {
-        return <div className="p-4 rounded border-dashed border-2 border-slate-200 text-slate-400 text-center my-4">Chart not found / format override: {renderChart}</div>;
+    if (renderChart === 'Trend Timeline') {
+        if (trendTimeline.length === 0) return <div className="text-slate-400 text-sm my-4">No timeline data available.</div>;
+        return (
+            <div className="my-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-inside-avoid">
+                <h3 className="font-bold text-slate-900 text-lg uppercase tracking-wider mb-6 text-center">Intelligence Event Timeline</h3>
+                <div className="relative border-l-2 border-indigo-300 ml-4 space-y-5">
+                    {trendTimeline.map((item, idx) => (
+                        <div key={idx} className="relative pl-7">
+                            <span className="absolute -left-[7px] top-2 w-3 h-3 rounded-full bg-indigo-500 ring-4 ring-indigo-50 shadow"></span>
+                            <div className="text-xs font-bold text-indigo-600 mb-0.5">{item.date}</div>
+                            <div className="text-sm text-slate-800 font-medium leading-tight mb-1">{item.event}</div>
+                            <span className="inline-block text-[10px] uppercase font-bold tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">{item.trend}</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
     }
 
-    // 8. Timelines Data
-    const allTimelineEvents: { date: string, event: string, trend: string }[] = [];
-    if (scoredTrendsData.industry_trends) {
+    if (renderChart === 'Sentiment Distribution') {
+        // Aggregate sentiment across all industry trends
+        const aggSentiment: Record<string, number> = { Positive: 0, Neutral: 0, Negative: 0 };
         scoredTrendsData.industry_trends.forEach((trend: any) => {
-            const timeline = trend.impact_analysis?.Timeline;
-            if (timeline && Array.isArray(timeline)) {
-                timeline.forEach((item: any) => {
-                    allTimelineEvents.push({ ...item, trend: trend.trend_name || trend.trend });
-                });
-            }
+            const p = trend.impact_analysis?.Perception || {};
+            aggSentiment.Positive += Array.isArray(p.Positive) ? p.Positive.length : 0;
+            aggSentiment.Neutral += Array.isArray(p.Neutral) ? p.Neutral.length : 0;
+            aggSentiment.Negative += Array.isArray(p.Negative) ? p.Negative.length : 0;
         });
+        const sentimentDistData = [
+            { name: 'Positive', value: aggSentiment.Positive, fill: '#10b981' },
+            { name: 'Neutral', value: aggSentiment.Neutral, fill: '#f59e0b' },
+            { name: 'Negative', value: aggSentiment.Negative, fill: '#ef4444' },
+        ].filter(d => d.value > 0);
+        const total = sentimentDistData.reduce((s, d) => s + d.value, 0);
+        return (
+            <div className="my-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-inside-avoid">
+                <h3 className="font-bold text-slate-900 text-lg uppercase tracking-wider mb-4 text-center">Industry Sentiment Distribution</h3>
+                <div className="flex flex-col md:flex-row gap-6 items-center">
+                    <div className="h-56 w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                                <Pie
+                                    data={sentimentDistData}
+                                    cx="50%" cy="50%"
+                                    innerRadius={50} outerRadius={80}
+                                    paddingAngle={3}
+                                    dataKey="value"
+                                    label={({ name, percent }) => `${name} ${((percent || 0) * 100).toFixed(0)}%`}
+                                >
+                                    {sentimentDistData.map((entry, idx) => (
+                                        <Cell key={idx} fill={entry.fill} />
+                                    ))}
+                                </Pie>
+                                <Tooltip />
+                                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                            </PieChart>
+                        </ResponsiveContainer>
+                    </div>
+                    <div className="flex flex-col gap-3 min-w-[160px]">
+                        {sentimentDistData.map((d, idx) => (
+                            <div key={idx} className="flex items-center gap-3">
+                                <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: d.fill }}></div>
+                                <div className="text-sm font-semibold text-slate-700">{d.name}</div>
+                                <div className="ml-auto text-sm font-bold" style={{ color: d.fill }}>{d.value}</div>
+                                <div className="text-xs text-slate-400">({total > 0 ? ((d.value / total) * 100).toFixed(0) : 0}%)</div>
+                            </div>
+                        ))}
+                        <div className="border-t pt-2 mt-1 text-xs text-slate-400">Based on {scoredTrendsData.industry_trends.length} industry trends</div>
+                    </div>
+                </div>
+            </div>
+        );
     }
+
+    if (renderChart === 'Risk vs Opportunity Matrix') {
+        const hasData = riskBubbles.length > 0 || oppBubbles.length > 0;
+        if (!hasData) return null;
+        return (
+            <div className="my-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-inside-avoid">
+                <h3 className="font-bold text-slate-900 text-lg uppercase tracking-wider mb-2 text-center">Risk vs Opportunity Impact Matrix</h3>
+                <p className="text-xs text-slate-500 text-center mb-4">X = Business Impact · Y = Probability · Bubble size = severity/importance</p>
+                <div className="h-80">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <ScatterChart margin={{ top: 10, right: 30, left: 10, bottom: 30 }}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                            <XAxis type="number" dataKey="x" domain={[0, 10]} name="Impact" label={{ value: 'Business Impact →', position: 'insideBottom', offset: -15, fontSize: 11, fill: '#64748b' }} tick={{ fontSize: 10 }} />
+                            <YAxis type="number" dataKey="y" domain={[0, 10]} name="Probability" label={{ value: 'Probability →', angle: -90, position: 'insideLeft', offset: 15, fontSize: 11, fill: '#64748b' }} tick={{ fontSize: 10 }} />
+                            <ZAxis type="number" dataKey="z" range={[200, 800]} />
+                            <Tooltip
+                                cursor={{ strokeDasharray: '3 3' }}
+                                content={({ active, payload }) => {
+                                    if (active && payload && payload[0]) {
+                                        const d = payload[0].payload;
+                                        return (
+                                            <div className="bg-white border border-slate-200 rounded-lg p-3 shadow-lg text-sm max-w-[200px]">
+                                                <div className="font-bold" style={{ color: d.type === 'Risk' ? '#ef4444' : '#10b981' }}>{d.type}</div>
+                                                <div className="text-slate-700 text-xs mt-1 leading-tight">{d.label}</div>
+                                                <div className="text-slate-500 text-xs mt-1">Impact: {d.x}/10 · Prob: {d.y}/10</div>
+                                            </div>
+                                        );
+                                    }
+                                    return null;
+                                }}
+                            />
+                            <Scatter name="Risks" data={riskBubbles} fill="#ef4444" fillOpacity={0.6}>
+                                <LabelList dataKey="label" position="top" style={{ fontSize: '8px', fill: '#ef4444' }} />
+                            </Scatter>
+                            <Scatter name="Opportunities" data={oppBubbles} fill="#10b981" fillOpacity={0.6}>
+                                <LabelList dataKey="label" position="top" style={{ fontSize: '8px', fill: '#10b981' }} />
+                            </Scatter>
+                            <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '20px' }} />
+                        </ScatterChart>
+                    </ResponsiveContainer>
+                </div>
+                {/* Static legend for PDF */}
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                        <div className="text-xs font-bold text-red-600 uppercase mb-2 border-b border-red-100 pb-1">🔴 Risks</div>
+                        {riskBubbles.map((r: any, i: number) => (
+                            <div key={i} className="text-xs text-slate-700 py-1 border-b border-slate-50 flex justify-between">
+                                <span className="leading-tight pr-2">{r.label}</span>
+                                <span className="font-bold text-red-500 whitespace-nowrap">{r.severity}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <div>
+                        <div className="text-xs font-bold text-emerald-600 uppercase mb-2 border-b border-emerald-100 pb-1">🟢 Opportunities</div>
+                        {oppBubbles.map((o: any, i: number) => (
+                            <div key={i} className="text-xs text-slate-700 py-1 border-b border-slate-50 flex justify-between">
+                                <span className="leading-tight pr-2">{o.label}</span>
+                                <span className="font-bold text-emerald-500 whitespace-nowrap">{o.impact}</span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (renderChart === 'Brand Risk-Opportunity Score') {
+        if (brandRiskOppData.length === 0) return null;
+        return (
+            <div className="my-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-inside-avoid">
+                <h3 className="font-bold text-slate-900 text-lg uppercase tracking-wider mb-2 text-center">Brand Risk vs Opportunity Balance</h3>
+                <p className="text-xs text-slate-500 text-center mb-4">Number of identified risks and opportunities per brand across all trend categories</p>
+                <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={brandRiskOppData} margin={{ top: 20, right: 30, left: 0, bottom: 10 }}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                            <XAxis dataKey="name" tick={{ fontSize: 12, fontWeight: 'bold' }} axisLine={false} tickLine={false} />
+                            <YAxis tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <Tooltip />
+                            <Legend wrapperStyle={{ fontSize: '11px' }} verticalAlign="bottom" />
+                            <Bar dataKey="Opportunities" fill="#10b981" radius={[4, 4, 0, 0]}>
+                                <LabelList dataKey="Opportunities" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#10b981' }} />
+                            </Bar>
+                            <Bar dataKey="Risks" fill="#ef4444" radius={[4, 4, 0, 0]}>
+                                <LabelList dataKey="Risks" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#ef4444' }} />
+                            </Bar>
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+                <div className="mt-4 grid grid-cols-3 gap-3">
+                    {brandRiskOppData.map((d: any, i: number) => (
+                        <div key={i} className="border border-slate-200 rounded-lg p-3 bg-slate-50 text-center">
+                            <div className="font-bold text-slate-800 text-sm mb-2">{d.name}</div>
+                            <div className="flex justify-around">
+                                <div><div className="text-lg font-black text-emerald-600">{d.Opportunities}</div><div className="text-[10px] text-slate-400 uppercase">Opps</div></div>
+                                <div className="border-l border-slate-200"></div>
+                                <div><div className="text-lg font-black text-red-500">{d.Risks}</div><div className="text-[10px] text-slate-400 uppercase">Risks</div></div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
+    }
+
+    if (renderChart) {
+        return <div className="p-4 rounded border-dashed border-2 border-slate-200 text-slate-400 text-center my-4">Chart not found: {renderChart}</div>;
+    }
+
 
     return (
         <div className="space-y-8">
@@ -767,7 +1082,54 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                     </div>
                 )}
 
-                {/* NEW: Brand Share of Voice Pie Chart */}
+                {/* NEW Risk vs Opportunity bubble chart */}
+                {(riskBubbles.length > 0 || oppBubbles.length > 0) && (
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 lg:col-span-2">
+                        <h3 className="font-bold text-slate-800 mb-1 tracking-tight">Risk vs Opportunity Impact Matrix</h3>
+                        <p className="text-xs text-slate-400 mb-4">X = Business Impact · Y = Probability · Size = severity</p>
+                        <div className="h-72">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <ScatterChart margin={{ top: 10, right: 30, left: 10, bottom: 30 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                                    <XAxis type="number" dataKey="x" domain={[0, 10]} name="Impact" label={{ value: 'Business Impact →', position: 'insideBottom', offset: -15, fontSize: 10, fill: '#94a3b8' }} tick={{ fontSize: 9 }} />
+                                    <YAxis type="number" dataKey="y" domain={[0, 10]} name="Probability" label={{ value: 'Probability →', angle: -90, position: 'insideLeft', offset: 10, fontSize: 10, fill: '#94a3b8' }} tick={{ fontSize: 9 }} />
+                                    <ZAxis type="number" dataKey="z" range={[200, 800]} />
+                                    <Tooltip formatter={(val: any, name: any, props: any) => [props.payload.label, props.payload.type]} />
+                                    <Scatter name="Risks" data={riskBubbles} fill="#ef4444" fillOpacity={0.65} />
+                                    <Scatter name="Opportunities" data={oppBubbles} fill="#10b981" fillOpacity={0.65} />
+                                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                                </ScatterChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+                )}
+
+                {/* NEW Brand Risk vs Opportunity */}
+                {brandRiskOppData.length > 0 && (
+                    <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                        <h3 className="font-bold text-slate-800 mb-1 tracking-tight">Brand Risk vs Opportunity Balance</h3>
+                        <p className="text-xs text-slate-400 mb-4">Identified strategic risks and opportunities per brand</p>
+                        <div className="h-64">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={brandRiskOppData} margin={{ top: 20, right: 10, left: -20, bottom: 10 }}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                    <XAxis dataKey="name" tick={{ fontSize: 11, fontWeight: 'bold' }} axisLine={false} tickLine={false} />
+                                    <YAxis tick={{ fontSize: 10 }} axisLine={false} />
+                                    <Tooltip />
+                                    <Legend wrapperStyle={{ fontSize: '11px' }} verticalAlign="bottom" />
+                                    <Bar dataKey="Opportunities" fill="#10b981" radius={[4, 4, 0, 0]}>
+                                        <LabelList dataKey="Opportunities" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#10b981' }} />
+                                    </Bar>
+                                    <Bar dataKey="Risks" fill="#ef4444" radius={[4, 4, 0, 0]}>
+                                        <LabelList dataKey="Risks" position="top" style={{ fontSize: '11px', fontWeight: 'bold', fill: '#ef4444' }} />
+                                    </Bar>
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+                )}
+
+                {/* Chart: Brand Share of Voice Pie Chart */}
                 {sovData.length > 0 && (
                     <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                         <h3 className="font-bold text-slate-800 mb-4 tracking-tight">Brand Share of Voice</h3>
@@ -879,14 +1241,14 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                 </div>
             </div>
 
-            {/* Chart 8: Timeline */}
-            {allTimelineEvents.length > 0 && (
+            {/* Chart 8: Timeline - use trendTimeline (not allTimelineEvents) */}
+            {trendTimeline.length > 0 && (
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-before">
                     <h3 className="font-bold text-slate-800 mb-4 tracking-tight">Intelligence Event Timeline</h3>
-                    <div className="relative border-l border-indigo-200 ml-3 space-y-6 mt-4">
-                        {allTimelineEvents.map((item, idx) => (
+                    <div className="relative border-l-2 border-indigo-200 ml-3 space-y-5 mt-4">
+                        {trendTimeline.slice(0, 20).map((item, idx) => (
                             <div key={idx} className="relative pl-6">
-                                <span className="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full bg-indigo-500 ring-4 ring-indigo-50"></span>
+                                <span className="absolute -left-[6px] top-1.5 w-3 h-3 rounded-full bg-indigo-500 ring-4 ring-indigo-50"></span>
                                 <div className="text-xs font-bold text-indigo-600 mb-1">{item.date}</div>
                                 <div className="text-sm text-slate-800 font-medium mb-1">{item.event}</div>
                                 <div className="inline-flex items-center text-[10px] uppercase font-bold tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">

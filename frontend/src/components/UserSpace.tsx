@@ -4,7 +4,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import DashboardVisualizations from "./DashboardVisualizations";
 
-export default function UserSpace({ logs, isRunning, finalReport, consultingAddendum, scoredTrendsData }: { logs: any[], isRunning: boolean, finalReport: string | null, consultingAddendum?: string | null, scoredTrendsData?: any | null }) {
+export default function UserSpace({ logs, isRunning, finalReport, consultingAddendum, scoredTrendsData, daysBack = 30 }: { logs: any[], isRunning: boolean, finalReport: string | null, consultingAddendum?: string | null, scoredTrendsData?: any | null, daysBack?: number }) {
     const [expandedLog, setExpandedLog] = useState<number | null>(null);
     const [activeReportTab, setActiveReportTab] = useState<number>(1);
     const [isPdfGenerating, setIsPdfGenerating] = useState(false);
@@ -184,6 +184,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                             {log.agent.includes("Agent 3") && "Extracted intelligence, filtered noise, and removed irrelevant data and links."}
                                             {log.agent.includes("Agent 4") && "Cross-analyzed data to construct structured trends with momentum."}
                                             {log.agent.includes("Agent 5") && "Transformed verified data into the executive report framework."}
+                                            {log.agent.includes("Agent 8") && "Synthesized all intelligence into the final CEO-level strategic consulting addendum."}
                                         </p>
                                     </div>
 
@@ -273,11 +274,21 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                             {(() => {
 
                                                 // CRITICAL RULE 5: FALLBACK CLEANUPS
-                                                // 1. Hide messy +999% and N/A growth rates (Render just the string, which styling will catch as badge)
+                                                // 1. Hide messy +999% and N/A growth rates
                                                 markdownContent = markdownContent.replace(/(\+999%|\+100\.0%|Inf%)/g, 'N/A');
 
                                                 // 2. Hide Empty Competitive Signal blocks entirely off the page
                                                 markdownContent = markdownContent.replace(/\*\*Competitive Signals:\*\*(?:(?!(\*\*Risks\*\*|###|#)).)*?(?:No competitive signals|none|N\/A|empty)(?:(?!(\*\*Risks\*\*|###|#)).)*?(?=\*\*Risks\*\*|###|#)/gi, "");
+
+                                                // 3. Strip old score methodology text — the visual chart breakdown replaces it
+                                                // Remove: *(Methodology: Topic Frequency + ...)*
+                                                markdownContent = markdownContent.replace(/\*\(Methodology:[^)]+\)\*/g, '');
+                                                // Remove: *(Scale: Low / Medium / High / Explosive - based on ...)*
+                                                markdownContent = markdownContent.replace(/\*\(Scale:[^)]+\)\*/g, '');
+                                                // Remove: *(Factors considered: Source credibility ...)*
+                                                markdownContent = markdownContent.replace(/\*\(Factors considered:[^)]+\)\*/g, '');
+
+
 
                                                 const regex = /\[RENDER_CHART:\s*(.*?)\]/g;
                                                 const blocks = [];
@@ -346,6 +357,7 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                                                 scoredTrendsData={scoredTrendsData}
                                                                 renderChart={block.chartName}
                                                                 renderIndex={currentIndex}
+                                                                daysBack={daysBack}
                                                             />
                                                         );
                                                     }
@@ -358,29 +370,36 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                         </div>
                     )}
 
+                    {/* Executive Strategic Consulting Addendum — inside the main printable container */}
                     {consultingAddendum && (
-                        <div className="mt-8 bg-slate-900 rounded-2xl shadow-xl border border-slate-800 overflow-hidden text-slate-300">
-                            <div className="border-b border-slate-800 bg-slate-950 px-6 py-4">
-                                <h3 className="font-bold text-lg text-emerald-400 flex items-center gap-2">
-                                    <ShieldCheck className="w-5 h-5" /> McKinsey Action Plan (Agent 8)
-                                </h3>
+                        <div className="mt-10 bg-white rounded-2xl shadow-lg border-2 border-indigo-200 overflow-visible">
+                            <div className="border-b border-indigo-100 bg-gradient-to-r from-indigo-50 to-purple-50 px-6 py-5 flex items-center gap-3">
+                                <div className="bg-indigo-600 text-white rounded-lg p-2">
+                                    <ShieldCheck className="w-5 h-5" />
+                                </div>
+                                <div>
+                                    <h3 className="font-extrabold text-lg text-indigo-900 tracking-tight">Executive Strategic Consulting Report</h3>
+                                    <p className="text-xs text-indigo-500 font-medium">Produced by Strategic Consulting Agent (McKinsey / BCG Level Analysis)</p>
+                                </div>
                             </div>
                             <div className="p-10">
                                 <ReactMarkdown
                                     remarkPlugins={[remarkGfm]}
                                     components={{
-                                        h1: ({ node, ...props }) => <h1 className="text-2xl font-extrabold text-white mt-10 mb-6 tracking-tight border-b border-slate-700 pb-4" {...props} />,
-                                        h2: ({ node, ...props }) => <h2 className="text-xl font-bold text-emerald-300 mt-10 mb-4 tracking-tight" {...props} />,
-                                        h3: ({ node, ...props }) => <h3 className="text-lg font-semibold text-emerald-500 mt-8 mb-3" {...props} />,
-                                        p: ({ node, ...props }) => <p className="text-base text-slate-300 leading-relaxed mb-6" {...props} />,
-                                        ul: ({ node, ...props }) => <ul className="list-disc list-outside pl-6 space-y-3 mb-8 text-slate-400 marker:text-emerald-500" {...props} />,
-                                        strong: ({ node, ...props }) => <strong className="font-semibold text-white" {...props} />,
-                                        table: ({ node, ...props }) => <div className="overflow-x-auto my-8"><table className="w-full text-sm text-left text-slate-300 border border-slate-700" {...props} /></div>,
-                                        thead: ({ node, ...props }) => <thead className="text-xs text-emerald-400 uppercase bg-slate-900 border-b border-slate-700" {...props} />,
+                                        h1: ({ node, ...props }) => <h1 className="text-3xl font-extrabold text-slate-900 mt-10 mb-6 tracking-tight border-b pb-4 border-indigo-100" {...props} />,
+                                        h2: ({ node, ...props }) => <h2 className="text-xl font-bold text-indigo-800 mt-10 mb-4 tracking-tight" style={{ pageBreakAfter: 'avoid' }} {...props} />,
+                                        h3: ({ node, ...props }) => <h3 className="text-lg font-semibold text-indigo-600 mt-8 mb-3" style={{ pageBreakAfter: 'avoid' }} {...props} />,
+                                        p: ({ node, ...props }) => <p className="text-base text-slate-600 leading-relaxed mb-6" style={{ pageBreakInside: 'avoid' }} {...props} />,
+                                        ul: ({ node, ...props }) => <ul className="list-disc list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-400" {...props} />,
+                                        ol: ({ node, ...props }) => <ol className="list-decimal list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-600 font-medium" {...props} />,
+                                        li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
+                                        strong: ({ node, ...props }) => <strong className="font-semibold text-slate-800" {...props} />,
+                                        table: ({ node, ...props }) => <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
+                                        thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-indigo-50 border-b border-indigo-200" {...props} />,
                                         tbody: ({ node, ...props }) => <tbody {...props} />,
-                                        tr: ({ node, ...props }) => <tr className="bg-slate-900 border-b border-slate-800 last:border-0 hover:bg-slate-800 transition-colors" {...props} />,
-                                        th: ({ node, ...props }) => <th scope="col" className="px-6 py-4 font-semibold border-r border-slate-700 last:border-0" {...props} />,
-                                        td: ({ node, ...props }) => <td className="px-6 py-4 border-r border-slate-800 last:border-0" {...props} />,
+                                        tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-indigo-50 transition-colors" {...props} />,
+                                        th: ({ node, ...props }) => <th scope="col" className="px-6 py-4 font-semibold text-slate-800 border-r border-slate-200 last:border-0" {...props} />,
+                                        td: ({ node, ...props }) => <td className="px-6 py-4 border-r border-slate-100 last:border-0" {...props} />,
                                     }}
                                 >
                                     {consultingAddendum}

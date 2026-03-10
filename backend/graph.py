@@ -85,7 +85,7 @@ def build_graph():
     workflow.add_edge("Agent2_Fetch", "Agent3_Extract")
     workflow.add_edge("Agent3_Extract", "Agent4_Score")
     workflow.add_edge("Agent4_Score", "Agent5_Report")
-    workflow.add_edge("Agent5_Report", END)
-    # workflow.add_edge("Agent8_Consulting", END)
+    workflow.add_edge("Agent5_Report", "Agent8_Consulting")
+    workflow.add_edge("Agent8_Consulting", END)
     
     return workflow.compile()
