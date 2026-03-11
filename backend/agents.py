@@ -1,6 +1,7 @@
 from langchain_core.prompts import PromptTemplate
 from config import get_llm
 import json
+import json_repair
 import time
 import re
 from datetime import datetime
@@ -21,83 +22,35 @@ def parse_robust_json(text):
     # ── 2. Isolate top-level JSON object/array ────────────────────────────────
     s_brace = text.find('{')
     s_bracket = text.find('[')
+    
     if s_brace == -1 and s_bracket == -1:
-        raise ValueError("No JSON structure found")
-    if s_brace == -1:
-        start = s_bracket
-        close = ']'
-    elif s_bracket == -1:
-        start = s_brace
-        close = '}'
+        # Fall back to trying to parse the whole thing if we can't find bounds
+        pass
     else:
-        start = min(s_brace, s_bracket)
-        close = '}' if text[start] == '{' else ']'
+        if s_brace == -1:
+            start = s_bracket
+            close = ']'
+        elif s_bracket == -1:
+            start = s_brace
+            close = '}'
+        else:
+            start = min(s_brace, s_bracket)
+            close = '}' if text[start] == '{' else ']'
 
-    end = text.rfind(close)
-    if end == -1:
-        raise ValueError("No closing bracket found")
-    text = text[start:end + 1]
-
-    def attempt_repairs(s):
-        """Apply a sequence of heuristic repairs and return list of candidates to try."""
-        candidates = [s]  # always try raw first
-
-        # Remove control characters except standard whitespace
-        cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', '', s)
-        candidates.append(cleaned)
-
-        # Fix invalid unicode escapes  e.g. \u2,600
-        fixed_uni = re.sub(r'\\u(?![0-9a-fA-F]{4})', r'\\\\u', cleaned)
-        candidates.append(fixed_uni)
-
-        # Remove trailing commas before } or ]
-        no_trail = re.sub(r',\s*([\]}])', r'\1', fixed_uni)
-        candidates.append(no_trail)
-
-        # Remove trailing comma at very end before closing brace/bracket
-        no_trail2 = re.sub(r',\s*$', '', no_trail.rstrip())
-        if not no_trail2.endswith(('}', ']')):
-            no_trail2 += close
-        candidates.append(no_trail2)
-
-        # Replace single-quoted strings with double-quoted (simple heuristic)
-        single_to_double = re.sub(r"(?<!\\)'([^']*?)(?<!\\)'", r'"\1"', no_trail)
-        candidates.append(single_to_double)
-
-        # Truncation repair: close all open brackects/braces
-        def close_open(raw):
-            stack = []
-            in_str = False
-            esc = False
-            for ch in raw:
-                if esc:
-                    esc = False
-                    continue
-                if ch == '\\':
-                    esc = True
-                    continue
-                if ch == '"' and not esc:
-                    in_str = not in_str
-                    continue
-                if in_str:
-                    continue
-                if ch in ('{', '['):
-                    stack.append('}' if ch == '{' else ']')
-                elif ch in ('}', ']') and stack:
-                    stack.pop()
-            return raw + ''.join(reversed(stack))
-
-        candidates.append(close_open(no_trail))
-
-        return candidates
-
-    for candidate in attempt_repairs(text):
-        try:
-            return json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-
-    raise ValueError(f"All JSON repair attempts failed. First 200 chars: {text[:200]}")
+        end = text.rfind(close)
+        if end != -1:
+            text = text[start:end + 1]
+        else:
+            text = text[start:]
+            
+    # ── 3. Parse with json_repair to handle strict JSON rule violations ────────
+    try:
+        parsed = json_repair.loads(text)
+        if parsed is None or (isinstance(parsed, str) and not text.strip().startswith(('"', "'"))):
+            raise ValueError("json_repair returned None or a string for an object/array structure")
+        return parsed
+    except Exception as e:
+        raise ValueError(f"All JSON repair attempts failed. Error: {e}. First 200 chars: {text[:200]}")
 
 def get_agent_llm(state, agent_name, temperature=0.1):
     """Helper to fetch the exact LLM specified for an agent"""
@@ -437,6 +390,7 @@ def agent3_gatekeeper(state, entity_type, entity_name, raw_data):
     1. EXACT LINK MAPPING: Attach the exact 'url' to the extracted fact.
     2. NO HALLUCINATION: Never invent URLs.
     3. STRICT DATE FORMATTING: You must NEVER use words like "Winter", "Late", or month names. EVERY single date MUST be formatted strictly as YYYY-MM-DD. If only a year is given, use YYYY-01-01.
+    4. NO UNESCAPED DOUBLE QUOTES: Do NOT use unescaped double quotes inside strings (e.g., inside 'detailed_summary'). Ensure all internal double quotes are escaped or use single quotes instead.
 
     TASK:
     Analyze the raw JSON data below. Provide the data in the EXACT JSON array format below:
@@ -653,7 +607,12 @@ def agent4_scoring_clustering(state):
     combined_log = log_a
     combined_log["agent"] = "Agent 4 (Scoring Module)"
     combined_log["output_tokens"] = log_a.get("output_tokens", 0) + log_b.get("output_tokens", 0)
-    combined_log["time_taken"] = log_a.get("time_taken", 0) + log_b.get("time_taken", 0)
+    combined_log["time_taken"] = round(log_a.get("time_taken", 0) + log_b.get("time_taken", 0), 2)
+    # Merge both response snippets so the developer view shows both Part A and Part B
+    combined_log["response_snippet"] = (
+        "=== PART A: INDUSTRY TRENDS ===\n" + str(log_a.get("response_snippet", "")) +
+        "\n\n=== PART B: BRAND TRENDS + COMPETITIVE ANALYSIS ===\n" + str(log_b.get("response_snippet", ""))
+    )
 
     return {"scored_trends": merged, "run_logs": [combined_log]}
 

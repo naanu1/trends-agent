@@ -30,99 +30,81 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
     };
 
     const handleDownloadPDF = () => {
-        const STYLE_ID = 'pdf-nuclear-override';
+        const reportEl = document.getElementById('executive-report-container');
+        if (!reportEl) return;
 
-        // Remove any leftover style from a previous failed attempt
-        const existing = document.getElementById(STYLE_ID);
-        if (existing) existing.remove();
-
-        // Step 1: show all tabs (isPdfGenerating=true collapses the 'hidden' class)
         setIsPdfGenerating(true);
 
-        // Step 2: Wait for React to re-render expanded tabs, THEN inject CSS + print
-        setTimeout(() => {
-            const style = document.createElement('style');
-            style.id = STYLE_ID;
-            // This CSS runs ONLY during @media print.
-            // It nukes every overflow/height/flex constraint in the entire page
-            // so Chrome's print renderer sees an infinitely tall document.
-            style.textContent = `
-                @media print {
-                    @page { margin: 12mm; size: A4 portrait; }
+        // Preserve original DOM position so we can restore after printing
+        const originalParent = reportEl.parentElement as HTMLElement;
+        const originalNextSibling = reportEl.nextSibling;
 
-                    html, body {
-                        height: auto !important;
-                        min-height: 0 !important;
-                        overflow: visible !important;
-                        background: #fff !important;
-                    }
+        // Create a dedicated print root directly under <body>.
+        // This lets us target ONLY this element via "body > *:not(#_pdf_root)"
+        // without any html2canvas lab()/oklch() CSS parsing issues.
+        const printRoot = document.createElement('div');
+        printRoot.id = '_pdf_root';
+        document.body.appendChild(printRoot);
+        printRoot.appendChild(reportEl);
 
-                    /* Kill the top-level app shell constraints */
-                    body > #__next,
-                    body > #__next > div,
-                    body > #__next > div > main {
-                        display: block !important;
-                        height: auto !important;
-                        min-height: 0 !important;
-                        overflow: visible !important;
-                        max-height: none !important;
-                        flex: none !important;
-                        padding: 0 !important;
-                        margin: 0 !important;
-                        width: 100% !important;
-                    }
+        // Inject targeted print CSS
+        const style = document.createElement('style');
+        style.id = '_pdf_style';
+        style.textContent = `
+            @media print {
+                @page { margin: 12mm; size: A4 portrait; }
 
-                    /* Kill any flex or grid container height clamping */
-                    div[class*="flex"],
-                    div[class*="grid"] {
-                        height: auto !important;
-                        min-height: 0 !important;
-                        overflow: visible !important;
-                    }
+                /* Force color accuracy */
+                * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 
-                    /* Hide non-report UI entirely */
-                    header,
-                    aside,
-                    [class*="print:hidden"],
-                    .pdf-hide {
-                        display: none !important;
-                    }
+                /* Hide the entire page except our isolated print root */
+                body > *:not(#_pdf_root) { display: none !important; }
 
-                    /* The report container must expand to its full natural height */
-                    #executive-report-container,
-                    #executive-report-container * {
-                        overflow: visible !important;
-                        max-height: none !important;
-                    }
-
-                    /* Let recharts SVGs keep their declared dimensions */
-                    .recharts-wrapper,
-                    .recharts-surface {
-                        overflow: visible !important;
-                    }
-
-                    /* Decent page-break handling */
-                    h1, h2, h3 { page-break-after: avoid; }
-                    tr, li, p  { page-break-inside: avoid; }
+                #_pdf_root {
+                    display: block !important;
+                    width: 100% !important;
+                    background: white !important;
                 }
-            `;
-            document.head.appendChild(style);
 
-            // Step 3: Print
+                /* Let everything inside be naturally visible */
+                #_pdf_root * {
+                    overflow: visible !important;
+                    max-height: none !important;
+                }
+
+                /* Still hide pdf-hide elements (buttons, tab bars etc.) */
+                #_pdf_root .pdf-hide,
+                #_pdf_root [data-pdf-hide] {
+                    display: none !important;
+                }
+
+                /* Page break hints */
+                h1, h2, h3 { page-break-after: avoid !important; }
+                table { page-break-inside: avoid !important; }
+                tr, li, p { page-break-inside: avoid; }
+            }
+        `;
+        document.head.appendChild(style);
+
+        const restoreDOM = () => {
+            style.remove();
+            if (originalNextSibling) {
+                originalParent.insertBefore(reportEl, originalNextSibling);
+            } else {
+                originalParent.appendChild(reportEl);
+            }
+            printRoot.remove();
+            setIsPdfGenerating(false);
+            window.removeEventListener('afterprint', restoreDOM);
+        };
+
+        // Give the browser a frame to recalculate layout before printing
+        setTimeout(() => {
+            window.addEventListener('afterprint', restoreDOM);
             window.print();
-
-            // Step 4: Cleanup after the print dialog closes
-            const cleanup = () => {
-                const s = document.getElementById(STYLE_ID);
-                if (s) s.remove();
-                setIsPdfGenerating(false);
-                window.removeEventListener('afterprint', cleanup);
-            };
-            window.addEventListener('afterprint', cleanup);
-
-            // Fallback cleanup in case afterprint never fires (some browsers)
-            setTimeout(cleanup, 8000);
-        }, 350);
+            // Safety fallback — afterprint may not fire in some browsers
+            setTimeout(restoreDOM, 15000);
+        }, 250);
     };
 
     // Parse the markdown string into highly aesthetic sections so the user doesn't get a huge wall of text!
@@ -232,9 +214,10 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                         <button
                             onClick={handleDownloadPDF}
                             disabled={isPdfGenerating}
-                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition print:hidden disabled:opacity-60 disabled:cursor-wait"
+                            className="bg-slate-800 hover:bg-slate-900 text-white shadow-sm font-semibold rounded-md py-2 px-4 flex justify-center items-center gap-2 transition disabled:opacity-60 disabled:cursor-wait pdf-hide print:hidden"
+                            data-pdf-hide="true"
                         >
-                            {isPdfGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating PDF...</> : <><Download className="w-4 h-4" /> Export as PDF</>}
+                            {isPdfGenerating ? <><Loader2 className="w-4 h-4 animate-spin" /> Generating PDF...</> : <><Download className="w-4 h-4" /> Export PDF</>}
                         </button>
                     </div>
 
@@ -277,18 +260,34 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                                 // 1. Hide messy +999% and N/A growth rates
                                                 markdownContent = markdownContent.replace(/(\+999%|\+100\.0%|Inf%)/g, 'N/A');
 
-                                                // 2. Hide Empty Competitive Signal blocks entirely off the page
+                                                // 2. Hide Empty Competitive Signal blocks
                                                 markdownContent = markdownContent.replace(/\*\*Competitive Signals:\*\*(?:(?!(\*\*Risks\*\*|###|#)).)*?(?:No competitive signals|none|N\/A|empty)(?:(?!(\*\*Risks\*\*|###|#)).)*?(?=\*\*Risks\*\*|###|#)/gi, "");
 
-                                                // 3. Strip old score methodology text — the visual chart breakdown replaces it
-                                                // Remove: *(Methodology: Topic Frequency + ...)*
+                                                // 3. Strip old score methodology text
                                                 markdownContent = markdownContent.replace(/\*\(Methodology:[^)]+\)\*/g, '');
-                                                // Remove: *(Scale: Low / Medium / High / Explosive - based on ...)*
                                                 markdownContent = markdownContent.replace(/\*\(Scale:[^)]+\)\*/g, '');
-                                                // Remove: *(Factors considered: Source credibility ...)*
                                                 markdownContent = markdownContent.replace(/\*\(Factors considered:[^)]+\)\*/g, '');
 
-
+                                                // 4. Strip Agent-5 "Score Component | Score | Max | Basis" table
+                                                // Line-by-line: handles any line ending (\r\n or \n), any whitespace.
+                                                markdownContent = (() => {
+                                                    const lines = markdownContent.split(/\r?\n/);
+                                                    const out: string[] = [];
+                                                    let inScoreTable = false;
+                                                    for (const line of lines) {
+                                                        const trimmed = line.trim();
+                                                        if (!inScoreTable && trimmed.startsWith('|') && /score[\s_]*component/i.test(trimmed)) {
+                                                            inScoreTable = true;
+                                                            continue;
+                                                        }
+                                                        if (inScoreTable) {
+                                                            if (trimmed.startsWith('|')) continue;
+                                                            inScoreTable = false;
+                                                        }
+                                                        out.push(line);
+                                                    }
+                                                    return out.join('\n');
+                                                })();
 
                                                 const regex = /\[RENDER_CHART:\s*(.*?)\]/g;
                                                 const blocks = [];
@@ -331,7 +330,21 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                                                         }
                                                                         return <strong className="font-semibold text-slate-800" {...props} />;
                                                                     },
-                                                                    table: ({ node, ...props }) => <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
+                                                                    table: ({ node, ...props }) => {
+                                                                        try {
+                                                                            const allChildren: any[] = (node as any).children || [];
+                                                                            const headerRow = allChildren[0];
+                                                                            const cells: string[] = (headerRow?.children || []).map((cell: any) => {
+                                                                                const inner = cell?.children?.[0];
+                                                                                return String(inner?.value ?? inner?.children?.[0]?.value ?? "").toLowerCase().trim();
+                                                                            });
+                                                                            const h = cells.join(" ");
+                                                                            if (h.includes("score component") || (h.includes("score") && h.includes("basis")) || (h.includes("score") && h.includes("max") && cells.length >= 3)) {
+                                                                                return null;
+                                                                            }
+                                                                        } catch (_) { }
+                                                                        return <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>;
+                                                                    },
                                                                     thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-slate-50 border-b border-slate-200" {...props} />,
                                                                     tbody: ({ node, ...props }) => <tbody {...props} />,
                                                                     tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-slate-50 transition-colors" {...props} />,
@@ -379,7 +392,6 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                 </div>
                                 <div>
                                     <h3 className="font-extrabold text-lg text-indigo-900 tracking-tight">Executive Strategic Consulting Report</h3>
-                                    <p className="text-xs text-indigo-500 font-medium">Produced by Strategic Consulting Agent (McKinsey / BCG Level Analysis)</p>
                                 </div>
                             </div>
                             <div className="p-10">
@@ -394,7 +406,21 @@ export default function UserSpace({ logs, isRunning, finalReport, consultingAdde
                                         ol: ({ node, ...props }) => <ol className="list-decimal list-outside pl-6 space-y-3 mb-8 text-slate-600 marker:text-indigo-600 font-medium" {...props} />,
                                         li: ({ node, ...props }) => <li className="pl-1 leading-relaxed" {...props} />,
                                         strong: ({ node, ...props }) => <strong className="font-semibold text-slate-800" {...props} />,
-                                        table: ({ node, ...props }) => <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>,
+                                        table: ({ node, ...props }) => {
+                                            try {
+                                                const allChildren: any[] = (node as any).children || [];
+                                                const headerRow = allChildren[0];
+                                                const cells: string[] = (headerRow?.children || []).map((cell: any) => {
+                                                    const inner = cell?.children?.[0];
+                                                    return String(inner?.value ?? inner?.children?.[0]?.value ?? "").toLowerCase().trim();
+                                                });
+                                                const h = cells.join(" ");
+                                                if (h.includes("score component") || (h.includes("score") && h.includes("basis")) || (h.includes("score") && h.includes("max") && cells.length >= 3)) {
+                                                    return null;
+                                                }
+                                            } catch (_) { }
+                                            return <div className="overflow-x-auto print:overflow-visible my-8"><table className="w-full text-sm text-left text-slate-600 border border-slate-200" {...props} /></div>;
+                                        },
                                         thead: ({ node, ...props }) => <thead className="text-xs text-slate-700 uppercase bg-indigo-50 border-b border-indigo-200" {...props} />,
                                         tbody: ({ node, ...props }) => <tbody {...props} />,
                                         tr: ({ node, ...props }) => <tr className="bg-white border-b border-slate-100 last:border-0 hover:bg-indigo-50 transition-colors" {...props} />,

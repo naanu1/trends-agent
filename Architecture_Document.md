@@ -1,45 +1,44 @@
-# System Architecture Document
+# System Architecture
 
 ## Overview
-This document outlines the architecture for the Agentic AI Trend Intelligence System. The objective of this system is to autonomously scrape, process, and structure intelligence regarding industry and brand trends using a multi-agent orchestration pattern. 
+This document breaks down the architecture of our Market Intelligence System. Rather than a monolithic design, the system is split into three main layers: the frontend dashboard, the AI agent backend, and the database. This keeps things scalable and easy to maintain.
 
-The architecture is explicitly decoupled into three primary layers to ensure scalability, maintainability, and clear separation of concerns:
-1. **Frontend**: Next.js 16 (React)
+1. **Frontend**: Next.js (React) with Tailwind CSS
 2. **Backend**: FastAPI (Python) & LangGraph
 3. **Database**: MongoDB Atlas
 
 ---
 
-## 1. Agentic Orchestration Layer (LangGraph)
-At the core of the backend is the agentic engine, orchestrated using **LangGraph**. We opted for a graph-based state machine rather than a linear chain or a single massive LLM prompt to ensure the system is deterministic, fault-tolerant, and easily auditable.
+## 1. Backend: The AI Agent Pipeline (LangGraph)
+The core of our intelligence processing is handled by a team of autonomous AI agents working in a sequence, orchestrated by **LangGraph**. We use a graph-based workflow rather than one massive prompt to ensure the output is reliable, easy to debug, and deterministic.
 
-The pipeline resembles a "Map-Reduce" style flow consisting of five distinct agents:
+Here is how the pipeline flows:
+*   **Agent 1 (Query Planner)**: Takes what the user asked for (Industry, Brands, Timeframe) and turns it into highly optimized search queries for our external data APIs (like GNews and Tavily).
+*   **Agent 2 (Data Fetcher)**: Executes the searches. It pulls in raw web data, articles, and JSON payloads.
+*   **Agent 3 (Gatekeeper / Extractor)**: This is the critical fact-checker. It reads the raw data and extracts only verifiable business events, strictly linking them to source URLs. If a piece of data doesn't have a source, it's thrown out.
+*   **Agent 4 (Scoring Analyst)**: Takes all the validated facts, clusters them into logical trends, and mathematically scores them (Trend Score, Momentum, Confidence) based on frequency, source diversity, and growth rates.
+*   **Agent 5 (Strategist)**: Takes the raw scored data and writes a comprehensive, executive-ready markdown report.
 
-*   **Agent 1 (Query Planner)**: Translates the user's natural language parameters (Industry, Brands, Geography, Timebox) into strict, character-limited boolean queries optimized for external APIs (GNews and Tavily).
-*   **Agent 2 (Data Fetcher)**: Executes the API calls. It acts as the "Map" phase, asynchronously collecting massive volumes of noisy HTML and JSON web data.
-*   **Agent 3 (Gatekeeper / Extractor)**: This is the critical filtering node. It receives the raw data and acts as a strict fact-checker. It relies on constrained local prompt rules to extract only explicitly stated business moves, physically rejecting any data point that lacks a verifiable source URL within the dataset.
-*   **Agent 4 (Scoring Analyst)**: Represents the "Reduce" phase. It aggregates the validated facts from Agent 3, clusters them into distinct trends, and calculates custom Momentum and Confidence scores based on data metadata (dates and URL counts).
-*   **Agent 5 (Strategist)**: Transforms the final JSON arrays into a heavily structured, executive-ready Markdown report.
-
----
-
-## 2. API & Communication Layer (FastAPI)
-The backend is built leveraging **FastAPI** to provide a highly concurrent, stateless HTTP API. 
-
-*   **Stateless Execution**: The FastAPI server does not hold LangGraph state in memory across requests. Every time a user initiates a scan, a localized thread is spun up. This means the backend is horizontally scalable; we can deploy multiple instances of the server behind a load balancer without sticky sessions.
-*   **Server-Sent Events (SSE)**: Traditional HTTP requests (Request -> Wait -> Response) are fundamentally broken for long-running AI tasks. To solve this, we implemented Server-Sent Events via `StreamingResponse`. As LangGraph traverses each node, FastAPI instantly emits a `data: { ... }` packet down the open TCP connection. This provides the frontend with real-time UI updates (the "thinking" UI) without heavy web socket configuration.
+*Note on Robustness*: To prevent the pipeline from crashing due to occasional LLM formatting mistakes, we process all inter-agent data passing using the `json_repair` library. This ensures dropped brackets or unescaped quotes don't break the system.
 
 ---
 
-## 3. Data Persistence Layer (MongoDB)
-We selected **MongoDB Atlas** as the database cluster, utilizing the `motor_asyncio` driver in Python.
-*   **Document-Oriented**: Because the pipeline generates vastly different shapes of data (nested JSON arrays, raw text, Markdown strings), a NoSQL document database is the optimal choice. It avoids the rigidity and heavy migration requirements of SQL schemas.
-*   **Asynchronous I/O**: Saving massive 50,000+ token payloads to a database can block the Python event loop. By using `motor`, the database insertions are completely non-blocking. Database writes occur only at the very end of the workflow execution, firing a single payload containing the input parameters, complete agent run logs, and the final extracted report.
+## 2. API Layer (FastAPI)
+Our backend API is built on **FastAPI**.
+*   **Stateless Operations**: The server doesn't hold memory between scans. When a scan starts, a localized thread processes it. This makes the system incredibly easy to scale horizontally.
+*   **Real-time Streaming (SSE)**: Standard HTTP requests time out on long AI tasks. We use Server-Sent Events (SSE) to stream live progress logs (e.g., "Agent 3 extracting data...") directly to the frontend. This provides a transparent "thinking" UI for the user.
 
 ---
 
-## 4. Frontend Client Layer (Next.js)
-The frontend is a lightweight **Next.js** application serving as the control dashboard.
-*   **Tailwind CSS & Componentization**: The UI is built with a focus on a clean, modern SaaS aesthetic, utilizing Tailwind CSS.
-*   **Real-time Parsing**: Because the backend streams data via SSE, the frontend maintains a React state array (`logs`). It decodes the incoming packets and triggers micro-animations (checkmarks, loading spinners) to maintain absolute transparency for the user on what the AI is currently doing.
-*   **Custom AST Rendering**: To present the final output, we bypass standard dangerous HTML rendering and use `react-markdown` with specific AST component overrides. This physically forces the LLM's raw markdown strings into strictly spaced, beautifully formatted HTML typography (Clickable links, hierarchical fonts, and custom list markers) ensuring a premium read experience for the end-user.
+## 3. Database Layer (MongoDB)
+We use **MongoDB Atlas** for data storage.
+*   **Flexible Schema**: Because our AI generates complex, nested data structures (JSON arrays, scored metrics, markdown reports), a NoSQL document database like MongoDB is perfect. It adapts to the data naturally.
+*   **Non-blocking Storage**: Database writes happen asynchronously at the very end of the scan, saving the full report, the agent logs, and the structured intelligence components without lagging the user experience.
+
+---
+
+## 4. Frontend Application (Next.js)
+The user-facing dashboard is a **Next.js** application.
+*   **Interactive Visualizations**: We use `recharts` to render dynamic data visualizations (Radar charts, Pie charts, Sparklines) directly from the raw data generated by Agent 4, providing an executive summary visually rather than just as text.
+*   **Markdown Rendering**: The heavy text reports are rendered using a custom AST parser over `react-markdown`. We physically filter out unwanted LLM artifacts and apply custom Tailwind typography to ensure a premium reading experience.
+*   **PDF Export**: Users can export full reports to PDF. We built a custom DOM-relocation print strategy leveraging the browser's native `window.print()` engine to ensure 100% color accuracy and avoid CSS parsing crashes that plague standard Canvas-based PDF libraries.

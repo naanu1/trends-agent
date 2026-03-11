@@ -1,40 +1,48 @@
-# Algorithmic & Scoring Logic Methodology
+# Algorithmic & Scoring Methodology
 
-This document outlines the logical framework governing the AI's ability to extract, validate, and score the intelligence it receives from raw, unstructured web data. The system utilizes deterministic calculations inside the LLM prompt instructions to derive quantitative metrics, removing the subjective "black box" nature of standard AI generation.
+Our intelligence platform aims to remove the "black box" nature of AI. Instead of just letting the LLM guess how important a trend is, we force it to calculate strict, deterministic scores based on the actual raw data it collected.
 
----
-
-## 1. Trend Detection Methodology (Agent 3 - Gatekeeping)
-
-Traditional LLM summarization often suffers from hallucination and "summarization drift" (where the AI invents information that sounds plausible but doesn't exist in the source).
-
-To solve this, **Agent 3 (Gatekeeping/Extractor)** implements a rigorous fact-checking and validation layer:
-*   **Exact Link Mapping**: The agent is structurally forbidden from extracting an event or trend if it cannot definitively attach an exact source URL directly from the provided raw input string to the extracted fact.
-*   **Deduplication via Merging**: When multiple news APIs report on the same event (e.g., "Company X acquires Company Y"), the agent merges the narrative summary. However, it preserves all the distinct `url` strings in a "Validated Source Links" array. This prevents the output report from becoming bloated with repeated headlines.
-*   **Geographic Exclusion**: Agent 3 is the filter parameter. It enforces a strict Geographic boundary against the articles. If an article explicitly targets a region outside the user's defined Geography, it is discarded immediately before moving down the pipeline.
+Here is exactly how the system calculates scores for the trends it discovers.
 
 ---
 
-## 2. Momentum Scoring Logic
+## 1. The Trend Score (Out of 100)
+The overall Trend Score defines how dominant a trend currently is in the market. It is the sum of four calculated components:
 
-The **Momentum Indicator (Scale: 1-10)** is designed to quantify the *velocity* and *recency* of a specific trend. It measures whether an event is breaking news, rapidly escalating, or gradually fading into irrelevance over a selected time horizon.
+1. **Topic Frequency (Max 30 points)** 
+   * *What it measures*: Absolute volume.
+   * *How it's scored*: Based on the total number of distinct mentions across the weeks evaluated. Higher mentions = higher score, capping at 30.
 
-**The Formula:**
-Agent 4 (Scoring Analyst) evaluates the specific `published_date` strings inside the "Validated Source Links" array for a given clustered trend.
-1.  **High Momentum (8-10)**: If >50% of the articles supporting the trend were published within the last 7 days. This signals breaking, high-velocity intelligence requiring immediate executive attention.
-2.  **Moderate Momentum (6-7)**: If the dates are distributed evenly across a 14-day or 30-day window. This signifies a sustained, ongoing strategic movement.
-3.  **Low Momentum (3-5)**: If the majority of the source dates are older than 14-days. This indicates the trend has plateaued or is a historical artifact.
+2. **Growth Rate (Max 25 points)**
+   * *What it measures*: Acceleration. Is this trend exploding right now?
+   * *How it's scored*: We look at the week-over-week percentage growth mathematically. Tripling in mentions gets top marks, while flatlining or declining trends receive minimal points.
 
-*Note*: Anything falling below a baseline relevance score of 6 in the raw extraction phase is physically discarded by Agent 4 and never reaches the final Markdown report.
+3. **Source Diversity (Max 25 points)**
+   * *What it measures*: Breadth of coverage.
+   * *How it's scored*: Based purely on the number of unique, validated URLs supporting the trend. A trend reported by 10 different publishers scores much higher than a trend heavily reported by just 1 publisher.
+
+4. **Brand Participation (Base 20 points)**
+   * *What it measures*: Industry adoption.
+   * *How it's scored*: Evaluates how actively the tracked competitive brands are involved in the trend. Note: If brand activity is exceptionally high, this value can technically exceed 20, pushing the total trend score to reflect intense competitive behavior.
 
 ---
 
-## 3. Confidence Scoring Logic
+## 2. Momentum Indicator
+Rather than a number, Momentum is a categorical label that helps executives quickly gauge the velocity of a trend.
 
-The **Confidence Score (Percentage: 0-100%)** quantifies the *veracity* and *consensus* of a trend. A single article from an obscure blog has very low confidence. An event reported by Forbes, Reuters, and Bloomberg simultaneously has irrefutable high confidence.
+* **Explosive**: Massive week-over-week mention growth with rapid, wide-scale media pickup.
+* **High**: Strong, consistent growth indicating a newly established standard or expanding strategic move.
+* **Medium**: Steady mentions, representing mostly sustained, ongoing operations without rapid change.
+* **Low**: Declining mentions indicating the trend is fading or was a short-lived occurrence.
 
-**The Formula:**
-Agent 4 evaluates the length of the distinct `url` array tied to the extracted event.
-1.  **Very High Confidence (85% - 100%)**: The trend is backed by 3 or more structurally distinct, valid URLs. This indicates a massive market consensus or highly visible strategic move.
-2.  **Moderate Confidence (70% - 84%)**: The trend is corroborated by 2 distinct URLs.
-3.  **Low Confidence (50% - 69%)**: The trend is supported by only a single URL. This typically represents "rumor-level" intelligence, a leaked PR draft, or an isolated perspective. The system flags this so the human reader can apply the necessary skepticism.
+---
+
+## 3. Confidence Score (Percentage)
+The Confidence Score tells the user how much they should trust the extracted intelligence. It proves veracity and consensus. It is calculated out of 100% using a weighted scale:
+
+* **Source Credibility (35% Weight)**: Are the sources recognized, primary tier publishers, or obscure local blogs?
+* **Topic Consistency (25% Weight)**: Do the various articles agree on the facts, or are there conflicting narratives?
+* **Cross-Platform Presence (25% Weight)**: Is this being talked about in the news, on blogs, and on social channels, or is it isolated strictly to one medium?
+* **Evidence Depth (15% Weight)**: Do the articles provide detailed data and quotes, or just passing mentions?
+
+By forcing the AI to evaluate data across these specific rubrics, we guarantee the output is analytical, defensible, and actionable.

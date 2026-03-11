@@ -464,14 +464,15 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         // Source Diversity: based on number of supporting sources
         const srcCount = (trend.supporting_sources || []).length;
         const sourceDiversityScore = Math.min(srcCount * 8, 25);
-        // Brand Participation: back-calculate = total - the three above (clamp 0–20)
+        // Brand Participation: back-calculate = total - the three above (no clamp — can legally exceed 20)
         const trendScore = trend.trend_score || 0;
-        const brandParticipationScore = Math.max(trendScore - topicFreqScore - growthRateScore - sourceDiversityScore, 0);
+        const brandParticipationRaw = Math.max(trendScore - topicFreqScore - growthRateScore - sourceDiversityScore, 0);
         const scoreBreakdown = [
             { label: 'Topic Frequency', score: topicFreqScore, max: 30, color: '#6366f1' },
             { label: 'Growth Rate', score: growthRateScore, max: 25, color: '#10b981' },
             { label: 'Source Diversity', score: sourceDiversityScore, max: 25, color: '#f59e0b' },
-            { label: 'Brand Participation', score: brandParticipationScore, max: 20, color: '#ec4899' },
+            // Brand Participation max=20, but back-calculated value may exceed 20 — display raw score, cap bar at 100%
+            { label: 'Brand Participation', score: brandParticipationRaw, max: 20, color: '#ec4899', overMax: brandParticipationRaw > 20 },
         ];
 
         // Confidence score breakdown (fixed weights from methodology)
@@ -493,11 +494,24 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                             <div key={i} className="flex flex-col gap-1">
                                 <div className="flex justify-between items-center">
                                     <span className="text-[10px] font-semibold text-slate-600 leading-tight">{item.label}</span>
-                                    <span className="text-xs font-black" style={{ color: item.color }}>{item.score}/{item.max}</span>
+                                    {item.overMax ? (
+                                        <span className="text-xs font-black" style={{ color: item.color }}>{item.score}</span>
+                                    ) : (
+                                        <span className="text-xs font-black" style={{ color: item.color }}>{item.score}/{item.max}</span>
+                                    )}
                                 </div>
                                 <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                                    <div className="h-full rounded-full transition-all" style={{ width: `${Math.round((item.score / item.max) * 100)}%`, backgroundColor: item.color }}></div>
+                                    <div
+                                        className="h-full rounded-full transition-all"
+                                        style={{
+                                            width: `${Math.min(Math.round((item.score / item.max) * 100), 100)}%`,
+                                            backgroundColor: item.color
+                                        }}
+                                    />
                                 </div>
+                                {item.overMax && (
+                                    <span className="text-[9px] text-pink-400 font-semibold">High brand activity</span>
+                                )}
                             </div>
                         ))}
                     </div>
@@ -671,7 +685,7 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                             {topEmergingTrends.map((trend: any, idx: number) => (
                                 <Radar
                                     key={idx}
-                                    name={(trend.trend_name || trend.trend).substring(0, 15)}
+                                    name={trend.trend_name || trend.trend}
                                     dataKey={trend.trend_name || trend.trend}
                                     stroke={COLORS[idx % COLORS.length]}
                                     fill={COLORS[idx % COLORS.length]}
@@ -690,7 +704,7 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                         if (!metrics) return null;
                         return (
                             <div key={idx} className="border border-slate-200 rounded-lg p-3 bg-slate-50 shadow-sm leading-tight page-break-inside-avoid">
-                                <strong className="text-xs uppercase tracking-wider block mb-2" style={{ color: COLORS[idx % COLORS.length] }}>{(trend.trend_name || trend.trend).substring(0, 25)}</strong>
+                                <strong className="text-sm uppercase tracking-wider block mb-2" style={{ color: COLORS[idx % COLORS.length] }}>{trend.trend_name || trend.trend}</strong>
                                 <ul className="text-xs space-y-1 font-medium text-slate-700">
                                     <li className="flex justify-between border-b border-slate-200 pb-1"><span>Growth Rate</span><span>{metrics.growth_rate}/10</span></li>
                                     <li className="flex justify-between border-b border-slate-200 pb-1"><span>Coverage</span><span>{metrics.industry_coverage}/10</span></li>
@@ -745,24 +759,6 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
         );
     }
 
-    if (renderChart === 'Trend Timeline') {
-        if (trendTimeline.length === 0) return <div className="text-slate-400 text-sm my-4">No timeline data available.</div>;
-        return (
-            <div className="my-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-inside-avoid">
-                <h3 className="font-bold text-slate-900 text-lg uppercase tracking-wider mb-6 text-center">Intelligence Event Timeline</h3>
-                <div className="relative border-l-2 border-indigo-300 ml-4 space-y-5">
-                    {trendTimeline.map((item, idx) => (
-                        <div key={idx} className="relative pl-7">
-                            <span className="absolute -left-[7px] top-2 w-3 h-3 rounded-full bg-indigo-500 ring-4 ring-indigo-50 shadow"></span>
-                            <div className="text-xs font-bold text-indigo-600 mb-0.5">{item.date}</div>
-                            <div className="text-sm text-slate-800 font-medium leading-tight mb-1">{item.event}</div>
-                            <span className="inline-block text-[10px] uppercase font-bold tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">{item.trend}</span>
-                        </div>
-                    ))}
-                </div>
-            </div>
-        );
-    }
 
     if (renderChart === 'Sentiment Distribution') {
         // Aggregate sentiment across all industry trends
@@ -921,6 +917,10 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                 </div>
             </div>
         );
+    }
+
+    if (renderChart === 'Trend Timeline') {
+        return null; // Silently ignore the removed timeline chart instead of showing "not found"
     }
 
     if (renderChart) {
@@ -1241,24 +1241,7 @@ export default function DashboardVisualizations({ scoredTrendsData, renderChart,
                 </div>
             </div>
 
-            {/* Chart 8: Timeline - use trendTimeline (not allTimelineEvents) */}
-            {trendTimeline.length > 0 && (
-                <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 page-break-before">
-                    <h3 className="font-bold text-slate-800 mb-4 tracking-tight">Intelligence Event Timeline</h3>
-                    <div className="relative border-l-2 border-indigo-200 ml-3 space-y-5 mt-4">
-                        {trendTimeline.slice(0, 20).map((item, idx) => (
-                            <div key={idx} className="relative pl-6">
-                                <span className="absolute -left-[6px] top-1.5 w-3 h-3 rounded-full bg-indigo-500 ring-4 ring-indigo-50"></span>
-                                <div className="text-xs font-bold text-indigo-600 mb-1">{item.date}</div>
-                                <div className="text-sm text-slate-800 font-medium mb-1">{item.event}</div>
-                                <div className="inline-flex items-center text-[10px] uppercase font-bold tracking-wider text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                                    {item.trend}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+
         </div>
     );
 }

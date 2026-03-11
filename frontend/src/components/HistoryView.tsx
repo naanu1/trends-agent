@@ -38,7 +38,7 @@ export default function HistoryView() {
     if (selectedRun) {
         return (
             <div className="flex-1 bg-white border border-gray-200 rounded-lg shadow-sm flex flex-col min-h-0 overflow-hidden">
-                <div className="border-b border-gray-200 flex px-2 bg-slate-50 justify-between items-center">
+                <div className="border-b border-gray-200 flex px-2 bg-slate-50 justify-between items-center print:hidden pdf-hide">
                     <div className="flex">
                         <button
                             onClick={() => setViewMode('user')}

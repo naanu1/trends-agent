@@ -1,23 +1,15 @@
-# Agentic AI Trend Intelligence System
+# Market Intelligence Agent System
 
-## Setup Instructions
+Welcome to the Market Intelligence Agent project. This application uses a team of AI agents to autonomously research, validate, score, and report on competitive market trends.
 
-This system consists of a completely decoupled Python **FastAPI Backend** and a React **Next.js Frontend**. Because of this professional architecture, both servers must be running concurrently. Follow the precise steps below to deploy the system locally.
+The application is split into two parts: a Python **FastAPI** backend that runs the LangGraph agent pipeline, and a React **Next.js** frontend dashboard that visualizes the results.
 
-### Prerequisites
-Before you start, ensure you have the following installed on your machine:
-*   [Python 3.10+](https://www.python.org/downloads/)
-*   [Node.js (v18+)](https://nodejs.org/)
-*   [MongoDB Compass](https://www.mongodb.com/products/tools/compass) (if using a local database) OR a free [MongoDB Atlas](https://www.mongodb.com/atlas) cluster URL.
+## Quick Setup Guide
 
----
+You'll need both Python (3.10+) and Node.js (v18+) installed to run this project. 
 
-## 1. Environment Variable Configuration
-The backend requires a strict `.env` configuration file to access the Cloud LLMs, search APIs, and database.
-
-1. Navigate to the `backend/` directory.
-2. Create a file named `.env`.
-3. Open it and define the following exact keys:
+### 1. Set Up Environment Variables
+In the `backend/` folder, create a file named `.env` and add your API keys:
 
 ```ini
 # --- AI Providers ---
@@ -28,60 +20,45 @@ GROQ_API_KEY="your-groq-key-here"
 TAVILY_API_KEY="your-tavily-key-here"
 GNEWS_API_KEY="your-gnews-key-here"
 
-# --- MongoDB Persistence ---
-# Use this exact variable name. Example for Atlas: mongodb+srv://<username>:<password>@cluster0.mongodb.net
+# --- Database ---
 MONGO_URI="your-mongodb-connection-string-here"
 ```
 
----
+### 2. Start the Backend Server
+Open a terminal, go to the root of the project, and run:
 
-## 2. Booting the Python Backend (FastAPI + LangGraph)
+```bash
+cd backend
+# Create and activate a virtual environment if you haven't already
+python -m venv venv
+# Windows: .\venv\Scripts\activate
+# Mac/Linux: source venv/bin/activate
 
-You must instantiate the virtual environment to ensure Python library compartmentalization.
+# Install requirements (including the newly added json_repair)
+pip install -r requirements.txt
+pip install json_repair
 
-1. Open a new terminal window at the root of the project (`/prod_agent`).
-2. Source the virtual environment:
-   * **Windows Base**: `.\venv\Scripts\activate` (Or use standard `python -m venv venv` if missing)
-3. Navigate into the backend directory:
-   ```bash
-   cd backend
-   ```
-4. Install all the strict dependencies:
-   ```bash
-   pip install -r ../requirements.txt
-   ```
-5. Boot the FastAPI Server with standard `uvicorn` hot-reloading on port 8000:
-   ```bash
-   uvicorn main:app --reload --port 8000
-   ```
-*If done correctly, you should open a browser to `http://127.0.0.1:8000/docs` and see the complete Swagger UI for the backend APIs.*
+# Start the server
+uvicorn main:app --reload --port 8000
+```
+*The API is now running. You can check the docs at `http://127.0.0.1:8000/docs`.*
 
----
+### 3. Start the Frontend Dashboard
+Open a **second** terminal window, go to the project root, and run:
 
-## 3. Booting the React Frontend (Next.js)
+```bash
+cd frontend
 
-The frontend is a lightweight, responsive Tailwind dashboard linking directly to the local Python API.
+# Install node modules
+npm install
 
-1. Open a **second, separate terminal window** at the root of the project (`/prod_agent`).
-2. Navigate to the frontend directory:
-   ```bash
-   cd frontend
-   ```
-3. Install the Node package modules:
-   ```bash
-   npm install
-   ```
-4. Start the Next.js development server:
-   ```bash
-   npm run dev
-   ```
+# Start the dev server
+npm run dev
+```
 
----
-
-## 4. Execution
-
-1. Open your web browser and navigate to exactly: **`http://localhost:3000`**
-2. The UI will render immediately.
-3. Configure your Intelligence Scan parameters (e.g., Quick Service Restaurants, Brands: KFC, McDonald's, Taco Bell, Geo: Global, Time Horizon: 30 Days).
-4. Click **Start Intelligence Scan** to trigger the LangGraph orchestration. 
-5. The real-time Server-Sent Events (SSE) will begin streaming the live autonomous agent logs natively into the User Interface.
+### 4. Run a Scan!
+1. Open your browser and go to `http://localhost:3000`.
+2. Fill out the scan parameters (e.g., Quick Service Restaurants, Brands: KFC, McDonald's, 30 Days).
+3. Click **Start Intelligence Scan**.
+4. You will see a live "Server-Sent Events" terminal UI showing exactly what the agents are doing in real-time.
+5. Once complete, you can review the visualizations, read the executive summary, and use the **Export to PDF** button to save a perfectly formatted report. You can also visit the "History" tab to pull up past reports directly from the MongoDB database.
