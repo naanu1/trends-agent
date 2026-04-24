@@ -1,3 +1,0 @@
-﻿Starting run...
-Received chunk type: agent_update
-Received chunk type: agent_update

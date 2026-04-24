@@ -9,11 +9,11 @@ The application is split into two parts: a Python **FastAPI** backend that runs 
 You'll need both Python (3.10+) and Node.js (v18+) installed to run this project. 
 
 ### 1. Set Up Environment Variables
-In the `backend/` folder, create a file named `.env` and add your API keys:
+In the `backend/` folder, create a file named `.env` based on the `.env.example` file:
 
 ```ini
 # --- AI Providers ---
-GEMINI_API_KEY="your-gemini-key-here"
+GOOGLE_API_KEY="your-google-api-key-here"
 GROQ_API_KEY="your-groq-key-here"
 
 # --- Search Tools ---

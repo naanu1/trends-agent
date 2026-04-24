@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Play, Settings2, ShieldCheck, Loader2 } from 'lucide-react';
 import UserSpace from './UserSpace';
 import DeveloperSpace from './DeveloperSpace';
+import OverviewTabs from './OverviewTabs';
 
 export default function NewWorkflowRunner() {
     const [industry, setIndustry] = useState('Quick Service Restaurants (QSR)');
@@ -23,7 +24,7 @@ export default function NewWorkflowRunner() {
     const [consultingAddendum, setConsultingAddendum] = useState<string | null>(null);
     const [scoredTrendsData, setScoredTrendsData] = useState<any | null>(null);
 
-    const [viewMode, setViewMode] = useState<'user' | 'dev'>('user');
+    const [viewMode, setViewMode] = useState<'user' | 'dev' | 'overview'>('user');
 
     const handleStartScan = async () => {
         setIsSimulationRunning(true);
@@ -203,6 +204,12 @@ export default function NewWorkflowRunner() {
                         User Simulation View ✦
                     </button>
                     <button
+                        onClick={() => setViewMode('overview')}
+                        className={`px-4 py-3 text-sm font-semibold transition-colors ${viewMode === 'overview' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                        Overview 📊
+                    </button>
+                    <button
                         onClick={() => setViewMode('dev')}
                         className={`px-4 py-3 text-sm font-semibold transition-colors ${viewMode === 'dev' ? 'text-indigo-600 border-b-2 border-indigo-600' : 'text-slate-500 hover:text-slate-800'}`}
                     >
@@ -218,6 +225,12 @@ export default function NewWorkflowRunner() {
                             finalReport={finalReport}
                             consultingAddendum={consultingAddendum}
                             scoredTrendsData={scoredTrendsData}
+                            daysBack={daysBack}
+                        />
+                    ) : viewMode === 'overview' ? (
+                        <OverviewTabs
+                            scoredTrendsData={scoredTrendsData}
+                            consultingAddendum={consultingAddendum}
                             daysBack={daysBack}
                         />
                     ) : (

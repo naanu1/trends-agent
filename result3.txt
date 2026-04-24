@@ -1,9 +1,0 @@
-﻿Agent: Agent 1 (Query Generator) response len: 669
-Agent: Agent 2 (Data Fetcher - ALL) response len: 376427
-Agent: Agent 3 (Extractor - Quick Service Restaurants (QSR)) response len: 12931
-Agent: Agent 3 (Extractor - KFC) response len: 4590
-Agent: Agent 3 (Extractor - McDonald's) response len: 4746
-Agent: Agent 3 (Extractor - dominos) response len: 4506
-Agent: Agent 4 (Scoring Module) response len: 52388
-Agent: Agent 5 (Strategist) response len: 41064
-Agent: Agent 8 (McKinsey Advisory) response len: 12941
